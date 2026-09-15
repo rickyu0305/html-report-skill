@@ -47,6 +47,9 @@ body.no-trans #pane-trans,body.no-trans #div-2{display:none}
 .blk:hover{background:#f3f5f8}
 .blk:target,.blk.hl{background:var(--hl)}
 .blk .n{position:absolute;left:-30px;top:6px;font-size:11px;color:#b0b7c0;user-select:none}
+.cite-ref{font-size:11px;line-height:1;vertical-align:super;position:relative;top:-0.15em;margin:0 .12em;font-weight:600}
+.cite-ref a{color:var(--accent);text-decoration:none;pointer-events:auto}
+.cite-ref a:hover{text-decoration:underline}
 .scroll{padding-left:40px}
 
 .right{display:grid;grid-template-rows:var(--r1) 6px minmax(0,1fr);overflow:hidden}
@@ -118,7 +121,10 @@ body.no-trans #pane-trans,body.no-trans #div-2{display:none}
     }
   }
   document.querySelectorAll('.blk').forEach(function(el){
-    el.addEventListener('click', function(){ hlPair(el.dataset.n, true, false); });
+    el.addEventListener('click', function(e){
+      if(e.target.closest('a')) return;
+      hlPair(el.dataset.n, true, false);
+    });
   });
   function onHash(){
     var m = /^#(?:p|t)-(\d+)$/.exec(location.hash);

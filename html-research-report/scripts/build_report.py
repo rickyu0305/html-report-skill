@@ -8,6 +8,7 @@ Reads  data/report.json and data/papers/*.json
 Writes index.html, refs/<ref-id>.html  (all self-contained, relative links only)
 """
 import html
+import copy
 import json
 import re
 import sys
@@ -21,6 +22,7 @@ TPL_DIR = HERE.parent / "templates"
 
 SECTION_LABEL = {"abstract": "摘要", "body": "正文", "methods": "方法", "discussion": "讨论"}
 LANG_NAME = {"en": "English", "zh": "中文", "ja": "日本語", "de": "Deutsch", "fr": "Français", "es": "Español", "ko": "한국어"}
+CITE_RE = re.compile(r'<cite-ref href="([^"]+)">(.*?)</cite-ref>', re.S)
 
 
 def esc(s):
@@ -43,14 +45,11 @@ def render(tpl, mapping):
 
 
 # ----------------------------------------------------------------------------
-# inline markers  [E1] -> link to evidence,  [ref-01] -> link to ref page
+# inline markers  [ref-01] -> link to ref page
 # ----------------------------------------------------------------------------
 def inline(text, ref_num, from_ref_page=False):
     s = esc(text)
     prefix = "../" if from_ref_page else ""
-
-    def ev(m):
-        return f'<a href="{prefix}index.html#{m.group(1)}">[{m.group(1)}]</a>' if from_ref_page else f'<a href="#{m.group(1)}">[{m.group(1)}]</a>'
 
     def rf(m):
         rid = m.group(1)
@@ -59,7 +58,6 @@ def inline(text, ref_num, from_ref_page=False):
             return m.group(0)
         return f'<a href="{prefix}refs/{rid}.html">[{n}]</a>'
 
-    s = re.sub(r"\[(E\d+)\]", ev, s)
     s = re.sub(r"\[(ref-[0-9A-Za-z_-]+)\]", rf, s)
     return s
 
@@ -69,10 +67,49 @@ def paragraphs(text, ref_num):
     return "".join(f"<p>{inline(p, ref_num)}</p>" for p in parts)
 
 
+def citation_base_url(paper):
+    """Original article URL used to resolve in-paper bibliography fragments."""
+    paper = paper or {}
+    pmcid = (paper.get("pmcid") or "").strip()
+    if pmcid:
+        if not pmcid.upper().startswith("PMC"):
+            pmcid = "PMC" + pmcid
+        return f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}/"
+    url = (paper.get("source_url") or "").strip()
+    return (url.rstrip("/") + "/") if url else ""
+
+
+def resolve_cite_href(href, paper=None):
+    """Keep the original fragment/path, but make local #CR1 links open the source article."""
+    href = (href or "").strip()
+    if re.match(r"^https?://", href, re.I):
+        return href
+    if href.startswith("#"):
+        base = citation_base_url(paper)
+        return f"{base.rstrip('/')}/{href}" if base else href
+    return href or "#"
+
+
+def block_text(value, paper=None):
+    """Escape block text while rendering only trusted cite-ref markers as links."""
+    value = "" if value is None else str(value)
+    out, pos = [], 0
+    for match in CITE_RE.finditer(value):
+        out.append(esc(value[pos:match.start()]))
+        href = resolve_cite_href(html.unescape(match.group(1)), paper)
+        label = html.unescape(match.group(2))
+        out.append(
+            f'<sup class="cite-ref"><a href="{esc(href)}" target="_blank" rel="noopener">{esc(label)}</a></sup>'
+        )
+        pos = match.end()
+    out.append(esc(value[pos:]))
+    return "".join(out)
+
+
 # ----------------------------------------------------------------------------
 # reference page
 # ----------------------------------------------------------------------------
-def blocks_html(blocks, key, id_prefix):
+def blocks_html(blocks, key, id_prefix, paper=None):
     out = []
     cur_sec = None
     for i, b in enumerate(blocks, 1):
@@ -83,7 +120,7 @@ def blocks_html(blocks, key, id_prefix):
         n = re.sub(r"^\D+", "", b.get("id", f"p-{i}")) or str(i)
         typ = b.get("type", "p")
         cls = "blk " + ("h" if typ == "h" else "pre" if typ == "pre" else "p")
-        txt = esc(b.get(key, ""))
+        txt = block_text(b.get(key, ""), paper)
         if typ != "pre":
             txt = txt.replace("\n", "<br>")
         out.append(f'<div class="{cls}" id="{id_prefix}-{n}" data-n="{n}"><span class="n">{n}</span>{txt}</div>')
@@ -117,8 +154,8 @@ def build_ref(paper, ref_num, out_dir):
         "SOURCE_URL": esc(paper.get("source_url", "#")),
         "BODY_CLASS": "has-trans" if has_trans else "no-trans",
         "LANG_NAME": esc(LANG_NAME.get(lang, lang)),
-        "ORIG_BLOCKS": blocks_html(paper.get("blocks", []), "original", "p"),
-        "TRANS_BLOCKS": blocks_html(paper.get("blocks", []), "translation", "t") if has_trans else "",
+        "ORIG_BLOCKS": blocks_html(paper.get("blocks", []), "original", "p", paper),
+        "TRANS_BLOCKS": blocks_html(paper.get("blocks", []), "translation", "t", paper) if has_trans else "",
         "FIG_BUTTONS": buttons,
         "FIG_INITIAL": "" if figs else '<div class="empty">该文献无可用图片</div>',
         "CAPTION_INITIAL": "" if figs else '<p style="color:#6a737d">无图注</p>',
@@ -152,18 +189,80 @@ def badges(p):
     return b
 
 
+class AbbreviationExpander:
+    """Expand each declared abbreviation once, in page reading order."""
+
+    def __init__(self, definitions):
+        self.definitions = definitions or {}
+        self.seen = set()
+
+    def text(self, value):
+        if not isinstance(value, str):
+            return value
+        for abbr, full_name in self.definitions.items():
+            if abbr in self.seen:
+                continue
+            pattern = re.compile(rf"(?<![A-Za-z0-9]){re.escape(abbr)}(?![A-Za-z0-9])")
+            match = pattern.search(value)
+            if not match:
+                continue
+            # Respect manually expanded text when the declared full name already
+            # immediately precedes the first abbreviation.
+            before = value[max(0, match.start() - len(full_name) - 8):match.start()]
+            if full_name not in before:
+                value = value[:match.start()] + f"{full_name}（{abbr}）" + value[match.end():]
+            self.seen.add(abbr)
+        return value
+
+
+def expand_report_abbreviations(report):
+    """Return a copy with first uses expanded in visible page order."""
+    report = copy.deepcopy(report)
+    expander = AbbreviationExpander(report.get("abbreviations"))
+
+    def field(obj, key):
+        if isinstance(obj, dict) and key in obj:
+            obj[key] = expander.text(obj[key])
+
+    def string_list(obj, key):
+        if isinstance(obj, dict) and isinstance(obj.get(key), list):
+            obj[key] = [expander.text(x) for x in obj[key]]
+
+    # Header appears first.
+    for key in ("title", "question", "purpose", "requirements"):
+        field(report, key)
+    # Then catalog (review mode), conclusion, and notes.
+    conclusion = report.get("conclusion") or {}
+    if report.get("mode", "question") == "review":
+        explanation = report.get("catalog_explanation") or {}
+        field(explanation, "method")
+        field(explanation, "rationale")
+    for category in report.get("catalog") or []:
+        field(category, "category")
+        field(category, "description")
+        for item in category.get("items") or []:
+            field(item, "note")
+    for item in conclusion.get("items") or []:
+        field(item, "text")
+        string_list(item, "reasoning")
+    string_list(conclusion, "methods")
+    string_list(report, "notes")
+    return report
+
+
 def build_index(report, papers, ref_num, out_dir):
+    report = expand_report_abbreviations(report)
     tpl = load_tpl("index.html.tpl")
     mode = report.get("mode", "question")
     pmap = {p["id"]: p for p in papers}
 
-    # conclusion / catalog
+    # literature catalog (review mode only)
     if mode == "review":
-        heading = "文献分类目录"
         parts = []
-        summ = (report.get("conclusion") or {}).get("summary")
-        if summ:
-            parts.append(f'<div class="summary">{inline(summ, ref_num)}</div>')
+        explanation = report.get("catalog_explanation") or {}
+        parts.append('<div class="summary"><h3 style="margin-top:0">分类说明</h3>')
+        parts.append(f'<p><b>如何分类：</b>{inline(explanation.get("method", ""), ref_num)}</p>')
+        parts.append(f'<p><b>为什么这样分类：</b>{inline(explanation.get("rationale", ""), ref_num)}</p></div>')
         for cat in report.get("catalog", []):
             parts.append(f'<h3 class="cat">{esc(cat.get("category", ""))}</h3>')
             if cat.get("description"):
@@ -174,79 +273,79 @@ def build_index(report, papers, ref_num, out_dir):
                 if not p:
                     rows.append(f'<tr><td colspan="5">未知文献 {esc(it.get("ref_id"))}</td></tr>')
                     continue
+                identifiers = []
+                if p.get("doi"):
+                    identifiers.append(f'DOI: {esc(p["doi"])}')
+                if p.get("pmid"):
+                    identifiers.append(f'PMID: {esc(p["pmid"])}')
+                if p.get("pmcid"):
+                    identifiers.append(esc(p["pmcid"]))
+                bibliographic = " ".join(
+                    x for x in (
+                        f'<i>{esc(p.get("journal", ""))}</i>',
+                        esc(p.get("year", "")),
+                        esc(p.get("volume_pages", "")),
+                    ) if x and x != "<i></i>"
+                )
+                identifiers_html = f'<br><span class="note">{" · ".join(identifiers)}</span>' if identifiers else ""
                 rows.append(
                     "<tr>"
                     f'<td class="num">[{ref_num[p["id"]]}]</td>'
-                    f'<td class="au" title="{esc(p.get("authors", ""))}">{esc(short_authors(p.get("authors", "")))}</td>'
-                    f'<td class="jn"><i>{esc(p.get("journal", ""))}</i> {esc(p.get("year", ""))}{badges(p)}</td>'
-                    f'<td class="ti">{esc(p.get("title", ""))}<br><span class="note">{inline(it.get("note", ""), ref_num)}</span></td>'
+                    f'<td class="au">{esc(p.get("authors", ""))}</td>'
+                    f'<td class="jn">{bibliographic}{badges(p)}</td>'
+                    f'<td class="ti"><b>{esc(p.get("title", ""))}</b>'
+                    f'{identifiers_html}'
+                    f'<br><span class="note">{inline(it.get("note", ""), ref_num)}</span></td>'
                     f'<td class="links"><a class="btn ext" href="{esc(p.get("source_url", "#"))}" target="_blank" rel="noopener">原始来源 ↗</a>'
                     f'<a class="btn loc" style="margin-top:6px" href="refs/{p["id"]}.html">本地文献 →</a></td>'
                     "</tr>"
                 )
-            parts.append('<table class="catalog"><thead><tr><th>#</th><th>作者</th><th>期刊 · 年份</th><th>题目 / 说明</th><th>链接</th></tr></thead><tbody>' + "".join(rows) + "</tbody></table>")
-        conclusion_html = "\n".join(parts)
+            parts.append('<table class="catalog"><thead><tr><th>#</th><th>完整作者</th><th>期刊 · 年份 · 卷页</th><th>题目 · 标识符 · 说明</th><th>链接</th></tr></thead><tbody>' + "".join(rows) + "</tbody></table>")
+        catalog_section = '<section id="catalog"><h2>文献分类目录</h2>' + "\n".join(parts) + "</section>"
+        catalog_toc = '<a href="#catalog">文献分类目录</a>'
     else:
-        heading = "研究问题的结论"
-        c = report.get("conclusion") or {}
-        parts = []
-        if c.get("summary"):
-            parts.append(f'<div class="summary">{inline(c["summary"], ref_num)}</div>')
-        if c.get("points"):
-            parts.append('<ol class="points">' + "".join(f"<li>{inline(pt, ref_num)}</li>" for pt in c["points"]) + "</ol>")
-        conclusion_html = "\n".join(parts)
+        catalog_section = ""
+        catalog_toc = ""
 
-    # how
-    h = report.get("how") or {}
-    how_parts = []
-    if h.get("summary"):
-        how_parts.append(paragraphs(h["summary"], ref_num))
-    if h.get("steps"):
-        how_parts.append('<ol class="steps">' + "".join(f"<li>{inline(s, ref_num)}</li>" for s in h["steps"]) + "</ol>")
-    how_html = "\n".join(how_parts)
-
-    # evidence
-    ev_parts = []
-    for ev in report.get("evidence", []):
-        p = pmap.get(ev.get("ref_id"))
-        if not p:
-            raise SystemExit(f"evidence {ev.get('id')} references unknown ref_id {ev.get('ref_id')}")
-        anchor = ev.get("anchor", "")
-        local = f"refs/{p['id']}.html" + (f"#{anchor}" if anchor else "")
-        ext = ev.get("source_url") or p.get("source_url") or "#"
-        body = [f'<p class="claim">{inline(ev.get("claim", ""), ref_num)}</p>']
-        if ev.get("quote"):
-            body.append(f'<blockquote class="quote">“{esc(ev["quote"])}”</blockquote>')
-        body.append(f'<p class="cite">[{ref_num[p["id"]]}] {cite_str(p)}{badges(p)}</p>')
-        if ev.get("note"):
-            body.append(f'<p class="note">{inline(ev["note"], ref_num)}</p>')
-        ev_parts.append(
-            f'<article class="ev" id="{esc(ev.get("id", ""))}">'
-            f'<div class="ev-num">{esc(ev.get("id", ""))}</div>'
-            f'<div class="ev-body">{"".join(body)}</div>'
-            f'<div class="ev-links"><a class="btn ext" href="{esc(ext)}" target="_blank" rel="noopener">原始来源 ↗</a>'
-            f'<a class="btn loc" href="{esc(local)}">本地文献 →</a></div>'
-            "</article>"
+    # conclusion: each item carries its own reasoning
+    conclusion = report.get("conclusion") or {}
+    conclusion_items = []
+    for i, item in enumerate(conclusion.get("items") or [], 1):
+        reasoning = item.get("reasoning") or []
+        reasoning_html = (
+            '<div class="conclusion-reasoning"><b>得出本条结论的逻辑推理：</b><ol>'
+            + "".join(f"<li>{inline(step, ref_num)}</li>" for step in reasoning)
+            + "</ol></div>"
         )
-    evidence_html = "\n".join(ev_parts) or '<p class="note">（无论据）</p>'
-
-    # references
-    ref_items = []
-    for p in papers:
-        links = [f'<a href="{esc(p.get("source_url", "#"))}" target="_blank" rel="noopener">原始来源 ↗</a>', f'<a href="refs/{p["id"]}.html">本地文献 →</a>']
-        if p.get("doi"):
-            links.append(f'DOI: {esc(p["doi"])}')
-        if p.get("pmid"):
-            links.append(f'PMID: {esc(p["pmid"])}')
-        if p.get("pmcid"):
-            links.append(f'{esc(p["pmcid"])}')
-        other = f'<div class="note">非期刊来源理由：{esc(p.get("other_reason", ""))}</div>' if p.get("source_type") == "other" else ""
-        ref_items.append(
-            f'<li id="{p["id"]}"><span class="num">[{ref_num[p["id"]]}]</span><div>{esc(p.get("authors", ""))}. <b>{esc(p.get("title", ""))}</b>. '
-            f'<i>{esc(p.get("journal", ""))}</i>. {esc(p.get("year", ""))}{"; " + esc(p["volume_pages"]) if p.get("volume_pages") else ""}.{badges(p)}'
-            f'<div class="rlinks">{" ".join(links)}</div>{other}</div></li>'
+        source_rows = []
+        for source in item.get("sources") or []:
+            p = pmap.get(source.get("ref_id"))
+            if not p:
+                raise SystemExit(
+                    f"conclusion item {i} references unknown ref_id {source.get('ref_id')}"
+                )
+            anchor = source.get("anchor", "")
+            local = f"refs/{p['id']}.html" + (f"#{anchor}" if anchor else "")
+            external = source.get("source_url") or p.get("source_url") or "#"
+            source_rows.append(
+                '<div class="conclusion-source">'
+                f'<div class="source-title">《{esc(p.get("title", ""))}》 · '
+                f'<i>{esc(p.get("journal", ""))}</i></div>'
+                '<div class="source-links">'
+                f'<a class="btn ext" href="{esc(external)}" target="_blank" rel="noopener">原始来源 ↗</a>'
+                f'<a class="btn loc" href="{esc(local)}">本地文献 →</a>'
+                "</div></div>"
+            )
+        conclusion_items.append(
+            f'<article class="conclusion-item" id="C{i}">'
+            f'<p class="conclusion-text"><b>{i}.</b> {inline(item.get("text", ""), ref_num)}</p>'
+            f"{reasoning_html}"
+            f'{"".join(source_rows)}</article>'
         )
-    refs_html = '<ol class="refs">' + "".join(ref_items) + "</ol>"
+    final_conclusion_html = '<div class="conclusion-list">' + "".join(conclusion_items) + "</div>"
+    methods_html = '<ol class="steps">' + "".join(
+        f"<li>{inline(item, ref_num)}</li>" for item in conclusion.get("methods") or []
+    ) + "</ol>"
 
     notes = report.get("notes") or []
     notes_html = ('<section id="notes"><h2>说明与局限</h2><ul class="notes">' + "".join(f"<li>{inline(n, ref_num)}</li>" for n in notes) + "</ul></section>") if notes else ""
@@ -257,17 +356,16 @@ def build_index(report, papers, ref_num, out_dir):
         "TITLE": esc(report.get("title") or report.get("question", "研究报告")),
         "MODE_LABEL": "文献调研" if mode == "review" else "问题研究",
         "DATE": esc(report.get("date", "")),
-        "N_EVIDENCE": str(len(report.get("evidence", []))),
+        "N_CONCLUSIONS": str(len(conclusion.get("items") or [])),
         "N_REFS": str(len(papers)),
         "N_JOURNAL": str(n_journal),
         "QUESTION": esc(report.get("question", "")),
         "PURPOSE": esc(report.get("purpose", "")),
         "REQUIREMENTS": esc(report.get("requirements", "")),
-        "CONCLUSION_HEADING": heading,
-        "CONCLUSION_HTML": conclusion_html,
-        "HOW_HTML": how_html,
-        "EVIDENCE_HTML": evidence_html,
-        "REFS_HTML": refs_html,
+        "CATALOG_TOC": catalog_toc,
+        "CATALOG_SECTION": catalog_section,
+        "FINAL_CONCLUSION_HTML": final_conclusion_html,
+        "METHODS_HTML": methods_html,
         "NOTES_HTML": notes_html,
         "NOTES_TOC": notes_toc,
     }

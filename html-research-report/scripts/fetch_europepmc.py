@@ -15,6 +15,7 @@ Keeps only abstract / body / methods / discussion sections; prints dropped secti
 Standard library only.
 """
 import argparse
+import html
 import json
 import re
 import sys
@@ -66,7 +67,7 @@ def norm(s):
 
 
 def text_of(el, skip=SKIP_TAGS):
-    """Text of element including tail-less descendants, skipping figure/table subtrees."""
+    """Text of element, preserving bibliographic xrefs as immutable cite-ref markers."""
     parts = []
 
     def walk(e):
@@ -74,7 +75,16 @@ def text_of(el, skip=SKIP_TAGS):
             parts.append(e.text)
         for c in e:
             tag = c.tag.split("}")[-1]
-            if tag not in skip:
+            if tag == "xref" and (c.get("ref-type") or "").lower() == "bibr":
+                label = norm("".join(c.itertext()))
+                rid = (c.get("rid") or "").strip().split()
+                href = c.get(XLINK) or (f"#{rid[0]}" if rid else "#")
+                if label:
+                    parts.append(
+                        f'<cite-ref href="{html.escape(href, quote=True)}">'
+                        f"{html.escape(label)}</cite-ref>"
+                    )
+            elif tag not in skip:
                 walk(c)
             if c.tail:
                 parts.append(c.tail)

@@ -32,7 +32,7 @@
   "other_reason": "",
   "blocks": [
     {"id": "p-1", "section": "abstract", "type": "h", "original": "Abstract", "translation": "摘要"},
-    {"id": "p-2", "section": "abstract", "type": "p", "original": "Background ...", "translation": "背景 ……"},
+    {"id": "p-2", "section": "abstract", "type": "p", "original": "Background ...<cite-ref href=\"#R1\">1</cite-ref>", "translation": "背景……<cite-ref href=\"#R1\">1</cite-ref>"},
     {"id": "p-3", "section": "body", "type": "h", "original": "Introduction", "translation": "引言"}
   ],
   "figures": [
@@ -48,12 +48,12 @@
 |------|------|
 | `source_url` | 第一个超链接（原始数据网站）。优先 `https://doi.org/<doi>`；无 DOI 用 PMC / 出版社 / 官方页面 URL。必填。 |
 | `lang` | 原文语言 ISO 码。`zh` 时阅读页隐藏翻译栏，`translation` 可省略。 |
-| `fulltext` | `false` 表示只拿到摘要；主报告参考文献条目会标"仅摘要"。 |
+| `fulltext` | `false` 表示只拿到摘要；review 模式的文献分类目录条目会标“仅摘要”。 |
 | `source_type` | `journal`（同行评议期刊）或 `other`。`other` 必须填写 `other_reason`。 |
-| `blocks[].id` | 全文唯一，格式 `p-N`，N 从 1 递增，按原文顺序。论据 `anchor` 引用它。 |
+| `blocks[].id` | 全文唯一，格式 `p-N`，N 从 1 递增，按原文顺序。结论来源的 `anchor` 引用它。 |
 | `blocks[].section` | `abstract` / `body` / `methods` / `discussion` 四选一，其它章节不收录。 |
 | `blocks[].type` | `h` 标题、`p` 段落。表格可转成纯文本段落，或用 `type: "pre"` 保留等宽排版。 |
-| `blocks[].translation` | 非 `zh` 文献必填、不可为空字符串。 |
+| `blocks[].translation` | 非 `zh` 文献必填、不可为空字符串；必须原样保留 `original` 中所有 `<cite-ref href="…">…</cite-ref>` 标记。 |
 | `figures[].image` | 相对报告目录的路径。下载失败时可填远程 URL，但校验会给 WARN。 |
 | `figures[].caption` | 原文图注，不翻译。 |
 
@@ -79,10 +79,31 @@
   "requirements": "核心要求原文",
   "mode": "question",
   "date": "2026-09-15",
+  "abbreviations": {
+    "RCT": "随机对照试验 / randomized controlled trial",
+    "CI": "置信区间 / confidence interval"
+  },
+  "abbreviation_exclusions": ["TP53"],
 
   "conclusion": {
-    "summary": "一段直接回答研究问题的话（question 模式必填）",
-    "points": ["要点 1（可引用 [E1]）", "要点 2"]
+    "items": [
+      {
+        "text": "一条直接回答研究问题的简洁结论",
+        "reasoning": [
+          "最直接的来源事实支持一个中间判断",
+          "该中间判断在适用范围内推出本条结论"
+        ],
+        "sources": [
+          {"ref_id": "ref-01", "anchor": "p-12", "source_url": ""}
+        ]
+      }
+    ],
+    "methods": ["2. 手段 1：检索数据库、关键词与纳入排除", "手段 2：实验、统计或证据分级方法"]
+  },
+
+  "catalog_explanation": {
+    "method": "如何分类：说明分类维度、边界及一篇文献可否跨类",
+    "rationale": "为什么这样分类：说明该维度与研究目的/核心要求的关系"
   },
 
   "catalog": [
@@ -91,41 +112,35 @@
      "items": [{"ref_id": "ref-01", "note": "该文在此分类下的一句话概括"}]}
   ],
 
-  "how": {
-    "summary": "总体方法一段话",
-    "steps": ["检索：数据库 + 关键词 + 时间范围", "纳入/排除标准", "证据分级与权重", "推理链"]
-  },
-
-  "evidence": [
-    {"id": "E1",
-     "claim": "用自己的话写的可核验事实（含数字、样本量、效应量、研究类型）",
-     "ref_id": "ref-01",
-     "anchor": "p-12",
-     "quote": "可选：原文关键句摘录",
-     "source_url": "",
-     "note": "可选：对该证据的限制/说明"}
-  ],
-
   "notes": ["可选：全局局限性、利益冲突声明等"]
 }
 ```
 
 规则：
 
-- `mode: "question"` 用 `conclusion`；`mode: "review"` 用 `catalog`（`conclusion.summary` 可选，作为目录前的总述）。
-- `evidence[].source_url` 为空时脚本取对应 paper 的 `source_url`。只有当论据来自同一文献的不同外部页面（如补充材料）时才单独填写。
-- `evidence[].anchor` 必须是该 paper `blocks` 中存在的 id。若论据综合了多个段落，anchor 指向最关键的一段，其余在 `note` 中说明。
-- 文本字段支持 `[E1]`、`[ref-01]` 内联标记，构建时自动转成跳转链接。
+- 两种模式都必须填写 `conclusion`：顶层只含 `items` 与 `methods`。每个 `items[]` 内含本条结论及其逻辑推理和来源。旧字段 `how`、`summary`、顶层 `conclusion.reasoning` 和顶层 `evidence` 均已废弃。
+- `conclusion.items[]` 应当且只应当包含非空 `text`、非空字符串数组 `reasoning` 与非空 `sources`。`reasoning` 逐步说明对应来源如何推出当前这条结论，不得集中写成独立部分。每项来源包含 `ref_id`、必填 `anchor` 和可选 `source_url`；页面仅显示文献题名、期刊及两个链接，不显示作者、摘要、引文或详细论据。
+- `mode: "question"` 在每条结论下直接显示其逻辑推理和来源；结论列表后显示统一手段，不生成独立逻辑推理或论据 section。
+- `mode: "review"` 在“结论”前显示 `catalog`，并必须提供 `catalog_explanation`。该对象应当且只应当包含 `method`（文献如何分类）与 `rationale`（为什么这样分类）两个非空字段；不得包含研究结论、证据总结、推荐或局限性。研究结论统一写入 `conclusion.items`。
+- `catalog` 必须覆盖 `data/papers/` 中全部文献；生成页面会在每条目录项中完整显示作者、题目、期刊、年份、卷页、DOI/PMID/PMCID（有则显示）及两个链接。
+- 主报告一律不生成单独的“参考文献”章节。
+- `abbreviations` 是主报告缩写到全称的映射。构建器按标题 → 问题/目的/要求 → 分类说明/目录（review）→ 各条结论及其逻辑推理 → 手段 → 说明的阅读顺序，将每个缩写首次出现自动展开为 `全称（缩写）`。值建议写作 `中文全称 / English full name`。
+- `abbreviation_exclusions` 仅用于基因符号、产品名、数据集标识等不是缩写的全大写词。校验器会把未声明且未排除的全大写词视为错误。
+- Agent 撰写的每篇非中文文献译文也必须在该文献内首次出现缩写时给出全称；原文保持不改。
+- JATS 中指向参考文献的 `xref` 会被抓取器保存为 `<cite-ref href="原路径">角标文字</cite-ref>`。翻译时将完整标记放在对应语义位置，标记文字与 `href` 均不得改变。构建器在两栏中把它渲染为上标；JSON 里的片段路径保持原样，生成 HTML 时把 `#CR1` 这类本地无效片段接到该文 PMC/原始来源页。校验器会：比较原文/译文标记序列；核对阅读页 `<sup class="cite-ref">` 数量；拒绝 `href="#CR1"` 空锚点、`line-height:0` 和拦截角标点击的段落脚本。
+- `conclusion.items[].sources[].source_url` 为空时脚本取对应 paper 的 `source_url`。只有当来源指向同一文献的特殊外部页面（如补充材料）时才单独填写。
+- `conclusion.items[].sources[].anchor` 必须是该 paper `blocks` 中存在的 id，并指向最直接支持该结论的段落。
+- 文本字段支持 `[ref-01]` 内联标记，构建时自动转成文献页链接。
 
 ## 4. 生成页面的样式约定
 
 - 纯静态、无外部依赖，CSS/JS 内联在每个 HTML 中；所有链接为相对路径。
 - 字体：`system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei", serif fallback`；正文 16px，行高 1.7。
-- 主报告最大宽 960px 居中；论据卡片右侧两个按钮固定文案：`原始来源 ↗`、`本地文献 →`。
+- 主报告最大宽 960px 居中；每条结论下方的来源行只显示题名、期刊，以及固定文案按钮 `原始来源 ↗`、`本地文献 →`。
 - 文献页：`grid-template-columns: 1fr 6px 1fr 6px 1fr`（zh 文献为 `1fr 6px 1fr`），分隔条 `cursor: col-resize`；右栏内部再以横向分隔条分成图片 / 图注。
 - 四个窗格 `overflow: auto; min-height: 0`，互不影响。图片窗格支持滚轮缩放、按住拖动平移、双击复位。
 - 图片切换按钮浮层：`position:absolute; top:8px; left:8px; background: rgba(0,0,0,.35); backdrop-filter: blur(4px)`，当前图高亮。
-- 锚点高亮：`:target` 与被点击块使用 `background:#fff3bf` 并平滑滚动，对侧栏同号块同步高亮。
+- 角标：`.cite-ref` 必须是可见上标（`vertical-align:super`，禁止 `line-height:0`）；链接为原文网站 http(s)，禁止只写本地 `#CR1`。段落点击需忽略 `<a>`，以免角标点不开。
 
 ## 5. 脚本一览
 

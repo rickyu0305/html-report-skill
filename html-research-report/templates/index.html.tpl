@@ -36,14 +36,16 @@ table.catalog td.num{white-space:nowrap;width:36px}
 table.catalog td.au{width:22%}
 table.catalog td.jn{width:18%}
 table.catalog td.ti{overflow-wrap:anywhere}
-.ev{display:grid;grid-template-columns:52px 1fr 128px;gap:14px;padding:16px 0;border-bottom:1px solid var(--line);scroll-margin-top:60px}
-.ev:last-child{border-bottom:0}
-.ev:target{background:var(--hl);margin:0 -16px;padding:16px;border-radius:8px}
-.ev-num{font-weight:700;color:var(--accent2);font-size:15px;padding-top:2px}
-.ev-body p{margin:0 0 6px}
-.ev-body,.brief dd,ol.refs li,.summary{overflow-wrap:anywhere}
-.claim{font-size:16.5px}
-.quote{margin:6px 0 8px;padding:6px 12px;border-left:3px solid #d0d7de;color:#444;font-size:14.5px;background:#fafbfc}
+.brief dd,.summary{overflow-wrap:anywhere}
+.conclusion-list{display:flex;flex-direction:column;gap:14px}
+.conclusion-item{border:1px solid var(--line);border-radius:8px;padding:14px 16px;background:#fcfdff}
+.conclusion-text{font-size:16.5px;margin:0 0 10px}
+.conclusion-reasoning{margin:0 0 10px;padding:9px 12px;background:#f6f8fa;border-radius:6px;font-size:14.5px;color:#444}
+.conclusion-reasoning b{color:var(--accent2)}
+.conclusion-reasoning ol{margin:4px 0 0;padding-left:22px}
+.conclusion-source{display:grid;grid-template-columns:1fr 252px;gap:12px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.source-title{font-size:14px;color:var(--muted);overflow-wrap:anywhere}
+.source-links{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .cite{font-size:14px;color:var(--muted)}
 .note{font-size:14px;color:#555}
 .badge{display:inline-block;font-size:12px;padding:0 7px;border-radius:4px;margin-left:6px;vertical-align:middle}
@@ -55,22 +57,16 @@ table.catalog td.ti{overflow-wrap:anywhere}
 .btn:hover{text-decoration:none;border-color:var(--accent);color:var(--accent)}
 .btn.ext{border-color:#b6d0ff;background:#eaf2ff;color:var(--accent2)}
 .btn.loc{border-color:#c8e6c9;background:#f1f8f1;color:#1b5e20}
-ol.refs{padding-left:0;list-style:none;margin:0;counter-reset:r}
-ol.refs li{display:grid;grid-template-columns:44px 1fr;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);font-size:15px}
-ol.refs li:last-child{border-bottom:0}
-ol.refs .num{font-weight:700;color:var(--accent2)}
-ol.refs .rlinks{margin-top:4px;font-size:13.5px}
-ol.refs .rlinks a{margin-right:14px}
 ul.notes{padding-left:20px;margin:0;color:#444;font-size:15px}
 footer{color:var(--muted);font-size:13px;text-align:center;margin-top:30px}
-@media (max-width:720px){.ev{grid-template-columns:40px 1fr}.ev-links{grid-column:1/-1;flex-direction:row}.brief{grid-template-columns:1fr}}
+@media (max-width:720px){.conclusion-source{grid-template-columns:1fr}.brief{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header class="hero">
     <h1>{{TITLE}}<span class="mode">{{MODE_LABEL}}</span></h1>
-    <div class="date">生成日期 {{DATE}} · 论据 {{N_EVIDENCE}} 条 · 参考文献 {{N_REFS}} 篇（期刊 {{N_JOURNAL}} 篇）</div>
+    <div class="date">生成日期 {{DATE}} · 结论 {{N_CONCLUSIONS}} 条 · 参考文献 {{N_REFS}} 篇（期刊 {{N_JOURNAL}} 篇）</div>
     <dl class="brief">
       <dt>研究问题</dt><dd>{{QUESTION}}</dd>
       <dt>研究目的</dt><dd>{{PURPOSE}}</dd>
@@ -79,32 +75,19 @@ footer{color:var(--muted);font-size:13px;text-align:center;margin-top:30px}
   </header>
 
   <nav class="toc">
-    <a href="#conclusion">{{CONCLUSION_HEADING}}</a>
-    <a href="#how">如何得出这一结论</a>
-    <a href="#evidence">论据</a>
-    <a href="#references">参考文献</a>
+    {{CATALOG_TOC}}
+    <a href="#conclusion">结论</a>
     {{NOTES_TOC}}
   </nav>
 
+  {{CATALOG_SECTION}}
+
   <section id="conclusion">
-    <h2>{{CONCLUSION_HEADING}}</h2>
-    {{CONCLUSION_HTML}}
-  </section>
-
-  <section id="how">
-    <h2>如何得出这一结论</h2>
-    {{HOW_HTML}}
-  </section>
-
-  <section id="evidence">
-    <h2>支持结论的论据</h2>
-    <p class="cite" style="margin:-6px 0 10px">每条论据附两个链接：<b>原始来源</b> 指向文献的原始数据网站；<b>本地文献</b> 指向本报告中已处理的三栏阅读页并定位到对应段落。</p>
-    {{EVIDENCE_HTML}}
-  </section>
-
-  <section id="references">
-    <h2>参考文献</h2>
-    {{REFS_HTML}}
+    <h2>结论</h2>
+    <h3>1. 结论</h3>
+    {{FINAL_CONCLUSION_HTML}}
+    <h3>2. 得出这些结论的手段</h3>
+    {{METHODS_HTML}}
   </section>
 
   {{NOTES_HTML}}

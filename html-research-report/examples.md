@@ -28,26 +28,37 @@ python $SKILL/scripts/validate_report.py $R
 ```json
 {
   "title": "间歇性禁食对不同年龄成人体重与心血管代谢指标的影响",
-  "question": "间歇性禁食（IF）对成人减重及心血管代谢指标的效果是否随年龄不同？",
+  "question": "IF 对成人减重及心血管代谢指标的效果是否随年龄不同？",
   "purpose": "为不同年龄段人群制定饮食干预建议提供证据基础。",
   "requirements": "只引用同行评议期刊的 RCT / 荟萃分析；标明证据强度；给出 LDL-C 风险提示。",
   "mode": "question",
   "date": "2026-09-15",
+  "abbreviations": {
+    "IF": "间歇性禁食 / intermittent fasting",
+    "RCT": "随机对照试验 / randomized controlled trial",
+    "LDL-C": "低密度脂蛋白胆固醇 / low-density lipoprotein cholesterol",
+    "BMI": "体重指数 / body mass index",
+    "GRADE": "推荐分级的评估、制定与评价 / Grading of Recommendations Assessment, Development and Evaluation"
+  },
+  "abbreviation_exclusions": [],
   "conclusion": {
-    "summary": "IF 在所有年龄段均可显著降低体重与 BMI，但脂质与血糖获益具有年龄依赖性；年轻成人 LDL-C 升高值得警惕 [E1][E2]。",
-    "points": ["体重/BMI：各年龄组一致下降 [E1]。", "LDL-C：年轻成人显著升高 [E2]。", "证据确定性低至极低（GRADE）[E3]。"]
+    "items": [
+      {
+        "text": "IF 在各年龄段均可降低体重与 BMI。",
+        "reasoning": ["各年龄组体重/BMI 均下降，因此 IF 的减重效应不局限于某一年龄段。"],
+        "sources": [{"ref_id": "ref-01", "anchor": "p-39", "source_url": ""}]
+      },
+      {
+        "text": "年轻成人采用 IF 时需警惕 LDL-C 升高，且当前证据确定性有限。",
+        "reasoning": ["年轻成人 LDL-C 升高且证据确定性较低，因此本条结论同时保留风险提示与不确定性。"],
+        "sources": [
+          {"ref_id": "ref-01", "anchor": "p-69", "source_url": ""},
+          {"ref_id": "ref-01", "anchor": "p-78", "source_url": ""}
+        ]
+      }
+    ],
+    "methods": ["在 Europe PMC 与 Crossref 检索 2018 年以来的 RCT 与荟萃分析。", "纳入成人 RCT 或 RCT 荟萃分析，排除动物与非随机研究。", "按 GRADE 评价证据确定性，并以荟萃分析 > 单个 RCT > 综述加权。"]
   },
-  "how": {
-    "summary": "在 Europe PMC 与 Crossref 检索 2018 年以来的 RCT 与荟萃分析，仅纳入同行评议期刊文献，按 GRADE 评价证据确定性。",
-    "steps": ["检索词：intermittent fasting AND (weight loss OR cardiometabolic) AND randomized", "纳入：成人、RCT 或 RCT 荟萃分析；排除动物、非随机研究", "证据加权：荟萃分析 > 单个 RCT > 综述", "综合形成结论，标注证据等级 [ref-01]"]
-  },
-  "evidence": [
-    {"id": "E1", "claim": "荟萃分析（28 项 RCT，n=1833）显示 IF 在所有年龄组均显著降低体重与 BMI。", "ref_id": "ref-01", "anchor": "p-39",
-     "quote": "IF significantly reduced body weight and BMI across all age groups"},
-    {"id": "E2", "claim": "年轻成人（<30 岁）IF 后 LDL-C 一致且显著升高（荟萃分析）。", "ref_id": "ref-01", "anchor": "p-69",
-     "note": "作者推测为反弹性脂质动员，需前瞻研究验证。"},
-    {"id": "E3", "claim": "按 GRADE 标准，现有证据确定性为低至极低。", "ref_id": "ref-01", "anchor": "p-78"}
-  ],
   "notes": ["纳入研究多为短期（≤12 周）干预，长期效应未知。"]
 }
 ```
@@ -83,6 +94,23 @@ python $SKILL/scripts/validate_report.py $R
 
 ```json
 "mode": "review",
+"catalog_explanation": {
+  "method": "按研究设计分为 RCT、队列研究和机制研究；一篇同时包含临床与机制实验的文献可跨类。",
+  "rationale": "研究设计直接决定因果推断强度，这一分类最适合比较 IF 对心血管风险的证据等级。"
+},
+"conclusion": {
+  "items": [
+    {
+      "text": "现有证据支持 IF 可短期减重，但心血管获益尚不一致。",
+      "reasoning": ["RCT 支持短期体重下降，但队列研究的长期风险方向不一致，且机制研究不能单独证明临床获益。"],
+      "sources": [
+        {"ref_id": "ref-02", "anchor": "p-20", "source_url": ""},
+        {"ref_id": "ref-05", "anchor": "p-11", "source_url": ""}
+      ]
+    }
+  ],
+  "methods": ["系统检索并按研究设计分类。", "比较效应量、偏倚风险与证据等级后综合判断。"]
+},
 "catalog": [
   {"category": "RCT", "items": [{"ref_id": "ref-02", "note": "12 周 TRE vs 对照，n=116，体重差异无统计学意义"}]},
   {"category": "队列研究", "items": [{"ref_id": "ref-05", "note": "NHANES 8 小时进食窗与心血管死亡风险 HR 1.91"}]},
@@ -90,4 +118,4 @@ python $SKILL/scripts/validate_report.py $R
 ]
 ```
 
-review 模式仍需 `evidence`：每个分类至少给出 1–2 条代表性论据，便于读者核验目录中的概括。
+review 模式同样把论据来源整合到 `conclusion.items[].sources`；页面只显示结论、文献题名、期刊和双链接，不展开论据内容。`catalog_explanation` 只说明如何分类与为何这样分类；不要放结论。`catalog` 必须至少一次列出 `data/papers/` 中的每篇文献；主报告不另设“论据”或“参考文献”章节。
