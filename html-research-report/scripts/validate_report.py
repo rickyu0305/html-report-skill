@@ -253,6 +253,8 @@ def check_html(root, papers, report):
         for n in need:
             if n not in h:
                 err(f"refs/{p['id']}.html 缺少窗格 {n}")
+        if p.get("figures") and 'id="figfold"' not in h:
+            err(f"refs/{p['id']}.html 图片切换按钮缺少可折叠控件 figfold")
         if 'class="no-trans"' in h and (p.get("lang") or "").lower() != "zh":
             err(f"refs/{p['id']}.html 非中文文献却隐藏了翻译栏")
         check_citation_html(p, rp, h)

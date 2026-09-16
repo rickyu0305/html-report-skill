@@ -138,8 +138,8 @@
 - 字体：`system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei", serif fallback`；正文 16px，行高 1.7。
 - 主报告最大宽 960px 居中；每条结论下方的来源行只显示题名、期刊，以及固定文案按钮 `原始来源 ↗`、`本地文献 →`。
 - 文献页：`grid-template-columns: 1fr 6px 1fr 6px 1fr`（zh 文献为 `1fr 6px 1fr`），分隔条 `cursor: col-resize`；右栏内部再以横向分隔条分成图片 / 图注。
-- 四个窗格 `overflow: auto; min-height: 0`，互不影响。图片窗格支持滚轮缩放、按住拖动平移、双击复位。
-- 图片切换按钮浮层：`position:absolute; top:8px; left:8px; background: rgba(0,0,0,.35); backdrop-filter: blur(4px)`，当前图高亮。
+- 四个窗格 `min-height: 0`，互不影响。图片窗格 `overflow: hidden`，用 `transform` 平移/缩放：鼠标按住可向上下左右任意方向拖动，不依赖滚动条溢出；滚轮缩放，双击复位。
+- 图片切换按钮浮层：`position:absolute; top:8px; left:8px; background: rgba(0,0,0,.35); backdrop-filter: blur(4px)`，当前图高亮；左上角折叠钮可收起切图按钮，避免挡住图片。
 - 角标：`.cite-ref` 必须是可见上标（`vertical-align:super`，禁止 `line-height:0`）；链接为原文网站 http(s)，禁止只写本地 `#CR1`。段落点击需忽略 `<a>`，以免角标点不开。
 
 ## 5. 脚本一览

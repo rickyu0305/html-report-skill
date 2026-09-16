@@ -54,15 +54,19 @@ body.no-trans #pane-trans,body.no-trans #div-2{display:none}
 
 .right{display:grid;grid-template-rows:var(--r1) 6px minmax(0,1fr);overflow:hidden}
 .figpane{position:relative;min-height:0;display:flex;flex-direction:column;overflow:hidden}
-.figscroll{flex:1 1 auto;min-height:0;overflow:auto;padding:0;background:#fafbfc;cursor:grab;position:relative}
+.figscroll{flex:1 1 auto;min-height:0;overflow:hidden;padding:0;background:#fafbfc;cursor:grab;position:relative;display:flex;align-items:center;justify-content:center;touch-action:none}
 .figscroll.dragging{cursor:grabbing}
-.figscroll img{display:block;max-width:none;user-select:none;-webkit-user-drag:none;margin:auto}
-.figscroll .empty{padding:40px 20px;color:var(--muted);text-align:center}
-.figbtns{position:absolute;top:8px;left:8px;display:flex;flex-wrap:wrap;gap:6px;padding:6px;border-radius:8px;background:rgba(0,0,0,.35);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);max-width:calc(100% - 16px);z-index:2}
-.figbtns:empty{display:none}
+.figscroll img{display:block;max-width:100%;max-height:100%;width:auto;height:auto;user-select:none;-webkit-user-drag:none;transform-origin:center center;will-change:transform;pointer-events:none}
+.figscroll .empty{padding:40px 20px;color:var(--muted);text-align:center;pointer-events:none}
+.figbtns{position:absolute;top:8px;left:8px;display:flex;align-items:flex-start;gap:6px;padding:6px;border-radius:8px;background:rgba(0,0,0,.35);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);max-width:calc(100% - 16px);z-index:2}
+.figbtns:not(:has(#figbtnlist button)){display:none}
+.figbtns.folded{padding:4px}
+.figbtn-list{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.figbtns.folded .figbtn-list{display:none}
 .figbtns button{font:12px system-ui,"Segoe UI","Microsoft YaHei";padding:3px 9px;border-radius:5px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.18);color:#fff;cursor:pointer}
 .figbtns button:hover{background:rgba(255,255,255,.35)}
-.figbtns button.on{background:rgba(255,255,255,.9);color:#111;border-color:#fff}
+.figbtn-list button.on{background:rgba(255,255,255,.9);color:#111;border-color:#fff}
+.figfold{flex:0 0 auto;width:24px;min-width:24px;height:24px;padding:0;line-height:1;font-size:13px}
 .figtools{position:absolute;right:8px;bottom:8px;font-size:11px;color:#fff;background:rgba(0,0,0,.35);padding:2px 8px;border-radius:5px;z-index:2;pointer-events:none}
 .caption{padding:12px 16px 30px;font-size:14.5px;line-height:1.65;color:#333;overflow-wrap:anywhere}
 .caption .lab{font-weight:700;margin-right:6px}
@@ -92,8 +96,11 @@ body.no-trans #pane-trans,body.no-trans #div-2{display:none}
   <div class="divider v" id="div-2" data-col="2"></div>
   <section class="pane right" id="pane-right">
     <div class="figpane" id="figpane">
-      <div class="figbtns" id="figbtns">{{FIG_BUTTONS}}</div>
-      <div class="scroll figscroll" id="figscroll" style="padding:44px 0 0">{{FIG_INITIAL}}</div>
+      <div class="figbtns" id="figbtns">
+        <button type="button" class="figfold" id="figfold" aria-expanded="true" aria-controls="figbtnlist" title="折叠切换按钮">▾</button>
+        <span class="figbtn-list" id="figbtnlist">{{FIG_BUTTONS}}</span>
+      </div>
+      <div class="figscroll" id="figscroll">{{FIG_INITIAL}}</div>
       <div class="figtools">滚轮缩放 · 拖动平移 · 双击复位</div>
     </div>
     <div class="divider h" id="div-3"></div>
@@ -165,19 +172,18 @@ body.no-trans #pane-trans,body.no-trans #div-2{display:none}
   });
   window.addEventListener('resize', function(){ ['--c1','--c2','--c3'].forEach(function(v){ root.style.removeProperty(v); }); });
 
-  /* ---- figure viewer ---- */
+  /* ---- figure viewer: transform pan in all 4 directions; collapsible switcher ---- */
   var fs = document.getElementById('figscroll'), cap = document.getElementById('caption'), btns = document.getElementById('figbtns');
-  var cur = -1, zoom = 1, img = null, baseW = 0;
+  var fold = document.getElementById('figfold'), list = document.getElementById('figbtnlist');
+  var cur = -1, zoom = 1, panX = 0, panY = 0, img = null, drag = null;
   function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
-  function fit(){
-    if(!img) return; zoom = 1; baseW = 0;
-    img.style.width = ''; img.style.maxWidth = '100%'; img.style.height='auto';
-  }
-  function applyZoom(){
+  function applyTx(){
     if(!img) return;
-    if(!baseW) baseW = img.getBoundingClientRect().width || fs.clientWidth;
-    img.style.maxWidth = 'none';
-    img.style.width = (baseW * zoom) + 'px';
+    img.style.transform = 'translate('+panX+'px,'+panY+'px) scale('+zoom+')';
+  }
+  function fit(){
+    zoom = 1; panX = 0; panY = 0;
+    if(img) applyTx();
   }
   function show(i){
     if(!FIGURES.length) return;
@@ -187,22 +193,44 @@ body.no-trans #pane-trans,body.no-trans #div-2{display:none}
     img.addEventListener('error', function(){ fs.innerHTML = '<div class="empty">图片加载失败：'+esc(f.image)+'</div>'; img=null; });
     fs.appendChild(img); fit();
     cap.innerHTML = '<p><span class="lab">'+esc(f.label||'')+'</span>'+esc(f.caption||'').replace(/\n+/g,'</p><p>')+'</p>';
-    cap.scrollTop = 0; fs.scrollTop = 0; fs.scrollLeft = 0;
-    btns.querySelectorAll('button').forEach(function(b,j){ b.classList.toggle('on', j===i); });
+    cap.scrollTop = 0;
+    list.querySelectorAll('button').forEach(function(b,j){ b.classList.toggle('on', j===i); });
   }
-  btns.querySelectorAll('button').forEach(function(b,j){ b.addEventListener('click', function(){ show(j); }); });
+  list.querySelectorAll('button').forEach(function(b,j){ b.addEventListener('click', function(){ show(j); }); });
+  fold.addEventListener('click', function(){
+    var folded = btns.classList.toggle('folded');
+    fold.setAttribute('aria-expanded', folded ? 'false' : 'true');
+    fold.title = folded ? '展开切换按钮' : '折叠切换按钮';
+    fold.textContent = folded ? '▸' : '▾';
+  });
   fs.addEventListener('wheel', function(e){
     if(!img) return; e.preventDefault();
-    var r = fs.getBoundingClientRect(), mx = e.clientX - r.left + fs.scrollLeft, my = e.clientY - r.top + fs.scrollTop;
+    var r = fs.getBoundingClientRect();
+    var ox = e.clientX - r.left - r.width/2;
+    var oy = e.clientY - r.top - r.height/2;
     var old = zoom; zoom = Math.min(8, Math.max(0.2, zoom * (e.deltaY < 0 ? 1.15 : 1/1.15)));
-    applyZoom();
-    var k = zoom/old; fs.scrollLeft = mx*k - (e.clientX - r.left); fs.scrollTop = my*k - (e.clientY - r.top);
+    var k = zoom/old;
+    panX = ox - k * (ox - panX);
+    panY = oy - k * (oy - panY);
+    applyTx();
   }, {passive:false});
   fs.addEventListener('dblclick', function(){ fit(); });
-  var drag = null;
-  fs.addEventListener('mousedown', function(e){ if(e.button!==0) return; drag = {x:e.clientX, y:e.clientY, sl:fs.scrollLeft, st:fs.scrollTop}; fs.classList.add('dragging'); e.preventDefault(); });
-  window.addEventListener('mousemove', function(e){ if(!drag) return; fs.scrollLeft = drag.sl - (e.clientX-drag.x); fs.scrollTop = drag.st - (e.clientY-drag.y); });
-  window.addEventListener('mouseup', function(){ drag = null; fs.classList.remove('dragging'); });
+  fs.addEventListener('pointerdown', function(e){
+    if(e.button!==0 || !img) return;
+    drag = {x:e.clientX, y:e.clientY, px:panX, py:panY};
+    fs.classList.add('dragging');
+    try{ fs.setPointerCapture(e.pointerId); }catch(err){}
+    e.preventDefault();
+  });
+  fs.addEventListener('pointermove', function(e){
+    if(!drag) return;
+    panX = drag.px + (e.clientX - drag.x);
+    panY = drag.py + (e.clientY - drag.y);
+    applyTx();
+  });
+  function endDrag(){ drag = null; fs.classList.remove('dragging'); }
+  fs.addEventListener('pointerup', endDrag);
+  fs.addEventListener('pointercancel', endDrag);
   if(FIGURES.length) show(0);
 })();
 </script>
