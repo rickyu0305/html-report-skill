@@ -10,7 +10,9 @@
   index.html  refs/<ref-id>.html   由 build_report.py 生成，勿手改
 ```
 
-`ref-id` 用 `ref-01`、`ref-02`… 两位补零，便于排序。参考文献编号 [1][2]… 按 id 排序自动分配。
+`ref-id` 用 `ref-01`、`ref-02`… 两位补零，便于排序。参考文献编号 [1][2]… 按 id 排序自动分配。构建时把 `$SKILL/vendor/katex/` 复制为报告目录下的 `vendor/katex/`（`katex.min.css`、`katex.min.js`、`contrib/auto-render.min.js`、fonts）。页面只用相对路径，禁止 jsDelivr / cdnjs。
+
+只翻译、不写报告时：`reports/translated_refs/` 不建 `report.json`。`id` 与 JSON/HTML/图片文件名一律用文献标题（去掉 `<>:"/\\|?*`），不要用 `ref-01`。研究报告文件夹仍用 `ref-XX`，不得改名。
 
 ## 2. paper JSON（`data/papers/ref-XX.json`）
 
@@ -32,7 +34,7 @@
   "other_reason": "",
   "blocks": [
     {"id": "p-1", "section": "abstract", "type": "h", "original": "Abstract", "translation": "摘要"},
-    {"id": "p-2", "section": "abstract", "type": "p", "original": "Background ...<cite-ref href=\"#R1\">1</cite-ref>", "translation": "背景……<cite-ref href=\"#R1\">1</cite-ref>"},
+    {"id": "p-2", "section": "abstract", "type": "p", "original": "Background ...<cite-ref href=\"#R1\">1</cite-ref> The dynamics were $$\\dot{y}_t = W x_t - M y_t.\\tag{2}$$", "translation": "背景……<cite-ref href=\"#R1\">1</cite-ref> 动力学为 $$\\dot{y}_t = W x_t - M y_t.\\tag{2}$$"},
     {"id": "p-3", "section": "body", "type": "h", "original": "Introduction", "translation": "引言"}
   ],
   "figures": [
@@ -55,7 +57,16 @@
 | `blocks[].type` | `h` 标题、`p` 段落。表格可转成纯文本段落，或用 `type: "pre"` 保留等宽排版。 |
 | `blocks[].translation` | 非 `zh` 文献必填、不可为空字符串；必须原样保留 `original` 中所有 `<cite-ref href="…">…</cite-ref>` 标记。 |
 | `figures[].image` | 相对报告目录的路径。下载失败时可填远程 URL，但校验会给 WARN。 |
-| `figures[].caption` | 原文图注，不翻译。 |
+| `figures[].caption` | 原文图注，不翻译。图注里的公式同样用 `$...$` / `$$...$$`。 |
+
+### 数学公式
+
+- JSON 只存 **KaTeX 能渲染的 LaTeX**：行内 `$...$`，独立公式 `$$...$$`（编号用 `\tag{n}`）。也识别 `\(...\)` / `\[...\]`。
+- `fetch_europepmc.py` 优先 `<tex-math>`，否则 MathML `annotation encoding="*tex*"` / `alttext`，再否则把 MathML 转成近似 LaTeX。Europe PMC XML 失败时改 NCBI `efetch db=pmc`。
+- 出版社常把公式写成一整份 mini-document（`\documentclass{minimal}...\begin{document}...\end{document}`）。必须剥到内核；残留 `\documentclass` 时校验失败。
+- 翻译只动公式外的句子；定界符和命令原样复制到 `translation`。不要用字符级替换把 `$` 插进汉字（例如不要把 CA1 弄成 `阿蒙角$$区`）。
+- 无 JATS、只能从 PDF 抄公式时，把破碎的 `xt ∈Rn`、`∆W = η(ytxt -W)` 改写成 `$x_t \in \mathbb{R}^n$`、`$\Delta W = \eta(y_t x_t^\top - W)$`。
+- 构建：`build_report.py` 复制本地 KaTeX；markdown 表形式的 `type: pre` 公式改成 `$$...$$` 段落（否则 auto-render 会跳过 `<pre>`）。
 
 ### 章节归类规则（fetch 脚本自动执行，人工抓取时照此办）
 
@@ -119,7 +130,7 @@
 规则：
 
 - 两种模式都必须填写 `conclusion`：顶层只含 `items` 与 `methods`。每个 `items[]` 内含本条结论及其逻辑推理和来源。旧字段 `how`、`summary`、顶层 `conclusion.reasoning` 和顶层 `evidence` 均已废弃。
-- `conclusion.items[]` 应当且只应当包含非空 `text`、非空字符串数组 `reasoning` 与非空 `sources`。`reasoning` 逐步说明对应来源如何推出当前这条结论，不得集中写成独立部分。每项来源包含 `ref_id`、必填 `anchor` 和可选 `source_url`；页面仅显示文献题名、期刊及两个链接，不显示作者、摘要、引文或详细论据。
+- `conclusion.items[]` 应当且只应当包含非空 `text`、非空字符串数组 `reasoning` 与非空 `sources`。`reasoning` 逐步说明对应来源如何推出当前这条结论，不得集中写成独立部分。每项来源包含 `ref_id`、必填 `anchor` 和可选 `source_url`；页面显示文献题名、期刊、可核实的指标、数据入口及原文和本地阅读两个主链接，不显示作者、摘要、引文或详细论据。
 - `mode: "question"` 在每条结论下直接显示其逻辑推理和来源；结论列表后显示统一手段，不生成独立逻辑推理或论据 section。
 - `mode: "review"` 在“结论”前显示 `catalog`，并必须提供 `catalog_explanation`。该对象应当且只应当包含 `method`（文献如何分类）与 `rationale`（为什么这样分类）两个非空字段；不得包含研究结论、证据总结、推荐或局限性。研究结论统一写入 `conclusion.items`。
 - `catalog` 必须覆盖 `data/papers/` 中全部文献；生成页面会在每条目录项中完整显示作者、题目、期刊、年份、卷页、DOI/PMID/PMCID（有则显示）及两个链接。
@@ -141,14 +152,72 @@
 - 四个窗格 `min-height: 0`，互不影响。图片窗格 `overflow: hidden`，用 `transform` 平移/缩放：鼠标按住可向上下左右任意方向拖动，不依赖滚动条溢出；滚轮缩放，双击复位。
 - 图片切换按钮浮层：`position:absolute; top:8px; left:8px; background: rgba(0,0,0,.35); backdrop-filter: blur(4px)`，当前图高亮；左上角折叠钮可收起切图按钮，避免挡住图片。
 - 角标：`.cite-ref` 必须是可见上标（`vertical-align:super`，禁止 `line-height:0`）；链接为原文网站 http(s)，禁止只写本地 `#CR1`。段落点击需忽略 `<a>`，以免角标点不开。
+- 公式：每个 HTML 用相对路径加载 `vendor/katex/`，`DOMContentLoaded` 后对正文/译文/图注调用 `renderMathInElement`；`throwOnError: false`。不要外链 KaTeX。
 
 ## 5. 脚本一览
 
 | 脚本 | 作用 | 用法 |
 |------|------|------|
 | `search_papers.py` | Europe PMC + Crossref 检索，输出候选 JSON | `python scripts/search_papers.py "query" [--limit 25] [--year-from 2015] [--out file.json]` |
-| `fetch_europepmc.py` | 抓取 PMC 全文（JATS XML）→ paper JSON + 图片 | `python scripts/fetch_europepmc.py PMC123 --id ref-01 --out <报告目录>`；或 `--doi` / `--pmid` |
-| `build_report.py` | `data/` → `index.html` + `refs/*.html` | `python scripts/build_report.py <报告目录>` |
-| `validate_report.py` | 交付前校验 | `python scripts/validate_report.py <报告目录>` 退出码 0 表示通过 |
+| `fetch_europepmc.py` | 抓取 PMC 全文（JATS XML）→ paper JSON + 图片；公式写成 `$...$` / `$$...$$` | `python scripts/fetch_europepmc.py PMC123 --id ref-01 --out <报告目录>`；或 `--doi` / `--pmid` |
+| `build_report.py` | `data/` → `index.html` + `refs/*.html`，并复制本地 KaTeX | `python scripts/build_report.py <报告目录>` |
+| `validate_report.py` | 交付前校验（含本地 KaTeX 与无 `\documentclass` 外壳） | `python scripts/validate_report.py <报告目录>` 退出码 0 表示通过 |
 
 网络脚本使用 `urllib`，如需代理请设置 `HTTPS_PROXY` 环境变量。Europe PMC 有速率限制，批量抓取时脚本已内置 1 秒间隔。
+
+## 阅读功能与证据元数据
+
+### 期刊、版本与研究条件
+
+下列可选字段写在 paper JSON 顶层。示例仅展示格式，年份和数值须逐次核查。脚本不自动查询外部数据库。
+
+```json
+{
+  "coverage": "全文",
+  "translation_note": "已核对摘要、正文、方法和讨论。",
+  "journal_if": {
+    "year": 2025,
+    "value": "20.3",
+    "source": "https://www.nature.com/neuro/journal-impact"
+  },
+  "study": {"method": "2p", "species": "小鼠", "strong": true}
+}
+```
+
+- `journal_if.year` 为指标年。默认采用最新可核实的同一年度两年期刊影响因子。以期刊或出版商指标页、JCR 等为准，排除五年指标和 CiteScore。无数值时填 `value: null` 及 `status`，例如“无当年 IF”“预印本 · IF 不适用”“IF 未核实”。除未核实外均保留来源。IF 只用于期刊信息展示。
+- `coverage` 可写全文、作者稿全译、预印本全译、摘要与选段或仅摘要。与 `fulltext` 保持一致。论文已发表但译文使用早期版本时说明依据，IF 仍对应正式刊物。
+- 仅在 report JSON 顶层设 `"reference_order": "ca1"` 时自动对各目录和每条结论的来源稳定排序。每篇都填 `study.method` 与四位发表年。方法顺序为 `2p`、`both`、`1p`、`calcium`（光子类型未核实）、`ephys`、`other`、`model`。只看支持该结果的记录方式，手术定位、光刺激和其他实验的成像方式不能代替在体采集方式。各组从新到旧，同年小鼠先于大鼠，再列其他物种。同条件下有明确干预、严格对照或独立验证的研究可记为 `strong: true`。相同优先级沿用输入顺序。在 JSON 中先按直接支持程度排序，保留同一论文的多个证据锚点。
+
+### 数据可用性
+
+优先填在 paper JSON 的 `imaging_data`，也兼容目录条目的同名字段。同一论文的多处标注应一致。
+
+```json
+{
+  "imaging_data": {
+    "kind": "raw",
+    "description": "数据说明明确列出 H5 原始视频，下载可能要求登录。",
+    "links": [{"label": "Dryad", "url": "https://doi.org/10.5061/dryad.crjdfn3ck"}],
+    "request": false
+  }
+}
+```
+
+| kind | 判断依据 |
+|---|---|
+| raw | 仓库或原始说明明确提供未处理的实测视频，说明覆盖范围 |
+| part | 只核实到原始采集样例 |
+| frames | 已配准、降采样或未确认处理程度的逐帧影像 |
+| login | 作者标明有原片，但权限或链接阻碍核实 |
+| data | 处理后数据、活动矩阵、空间足迹、投影图等 |
+| level | 有数据存档，不能确认数据层级 |
+| ask | 作者说明需申请 |
+| none | 未核实到公开数据，不能据此断言没有数据 |
+
+除 ask 和 none 外都填可核查的入口。公开部分和申请部分并存时用公开部分分类，另记 `request: true` 并说明哪些数据需要申请。区分仅查声明、已查文件清单和实际下载验证。
+
+### 笔记和重建
+
+- 主报告使用稳定的 ref- 编号，禁止重新分配旧编号。直接双击 index.html 时，浏览器按路径和报告标识保存草稿。点击“连接原报告”并授权后才会写入原文件。实际授权有效期由浏览器决定，未同步草稿不会跟随文件复制或移动。
+- 目录、结论和单篇阅读页共用同一条文献笔记。点“返回主报告”恢复原入口的位置和筛选条件。纯翻译模式仍按论文标题命名，独立阅读不依赖 index.html。
+- 重建会保留主页的 reader-id 和 report-notes-v1。若用临时目录预览，应先复制旧主页供构建器合并，正式更新时还须核对期间新增的笔记。不要把个人笔记写进研究结论或用于文献排序。

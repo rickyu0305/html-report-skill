@@ -41,6 +41,207 @@ SUB_DROP_KW = ["acknowledg", "reference", "funding", "conflict", "competing", "a
 DROP_KW = SUB_DROP_KW + ["ethic", "consent", "declaration", "disclosure", "footnote", "additional information", "notes", "glossary", "key points", "highlights"]
 
 SKIP_TAGS = {"fig", "table-wrap", "supplementary-material", "fig-group", "table-wrap-group"}
+FORMULA_TAGS = {"inline-formula", "disp-formula", "tex-math"}
+MATH_TAGS = {"math"}
+
+
+def _local_tag(el):
+    if not isinstance(el.tag, str):
+        return ""
+    return el.tag.split("}")[-1]
+
+
+DOC_RE = re.compile(
+    r"\$?\\documentclass.*?\\end\{document\}(?:\\tag\{[^}]+\})?\$?",
+    re.S,
+)
+
+
+def _strip_tex_wrappers(tex):
+    tex = (tex or "").strip()
+    tex = re.sub(r"\s+", " ", tex)
+    for a, b in (("$$", "$$"), ("\\[", "\\]"), ("\\(", "\\)")):
+        if tex.startswith(a) and tex.endswith(b) and len(tex) >= len(a) + len(b):
+            tex = tex[len(a) : -len(b)].strip()
+            break
+    else:
+        if tex.startswith("$") and tex.endswith("$") and len(tex) >= 2:
+            tex = tex[1:-1].strip()
+    return tex
+
+
+def _inner_from_documentclass(chunk):
+    tag = ""
+    tm = re.search(r"\\tag\{([^}]+)\}", chunk)
+    if tm:
+        tag = r"\tag{" + tm.group(1) + "}"
+    inn = re.search(r"\\begin\{document\}(.+)\\end\{document\}", chunk, re.S)
+    body = inn.group(1) if inn else chunk
+    body = re.sub(r"\\documentclass(?:\[[^\]]*\])?\{[^}]*\}", "", body)
+    body = re.sub(r"\\usepackage(?:\[[^\]]*\])?\{[^}]*\}", "", body)
+    body = re.sub(r"\\setlength\{[^}]*\}\{[^}]*\}", "", body)
+    body = _strip_tex_wrappers(body).replace("\\textrm", "\\mathrm")
+    body = re.sub(r"\s+", " ", body).strip()
+    if tag and r"\tag" not in body:
+        body = body + tag
+    display = any(x in body for x in (r"\begin{aligned}", r"\begin{equation}", r"\frac", r"\sum", r"\tag"))
+    return f"$${body}$$" if display else f"${body}$"
+
+
+def unwrap_publisher_tex(text):
+    """Turn Springer/Nature mini-documents in running text into KaTeX $...$ / $$...$$."""
+    if not text or r"\documentclass" not in text:
+        return text
+    s = DOC_RE.sub(lambda m: _inner_from_documentclass(m.group(0)), text)
+    return wrap_display_envs(s)
+
+
+def wrap_display_envs(text):
+    """Ensure aligned/equation environments are wrapped in $$...$$ after wrapper collapse."""
+
+    def wrap(m):
+        body = m.group(0)
+        body = body.strip()
+        if body.startswith("$$") and body.endswith("$$"):
+            return body
+        body = re.sub(r"^\$+|\$+$", "", body).strip()
+        return f"$${body}$$"
+
+    return re.sub(
+        r"(?:\$\$)?\\begin\{(?:aligned|align|equation\*?|gather\*?|multline\*?)\}"
+        r"[\s\S]*?"
+        r"\\end\{(?:aligned|align|equation\*?|gather\*?|multline\*?)\}"
+        r"(?:\\tag\{[^}]+\})?"
+        r"(?:\$\$)?",
+        wrap,
+        text.replace("$$$$", "$$\n$$"),
+    )
+
+
+def clean_tex(tex):
+    """Strip publisher mini-document wrappers so KaTeX can render the inner formula."""
+    tex = tex or ""
+    if r"\documentclass" in tex:
+        m = DOC_RE.search(tex)
+        chunk = m.group(0) if m else tex
+        inner = _inner_from_documentclass(chunk)
+        tex = _strip_tex_wrappers(inner)
+    tex = re.sub(r"\\documentclass(?:\[[^\]]*\])?\{[^}]*\}", "", tex)
+    tex = re.sub(r"\\usepackage(?:\[[^\]]*\])?\{[^}]*\}", "", tex)
+    tex = re.sub(r"\\setlength\{[^}]*\}\{[^}]*\}", "", tex)
+    tex = _strip_tex_wrappers(tex)
+    tex = tex.replace("\\textrm", "\\mathrm")
+    return re.sub(r"\s+", " ", tex).strip()
+
+
+def mml_to_latex(el):
+    """Best-effort MathML → LaTeX for formulas that have no <tex-math>."""
+    tag = _local_tag(el)
+    kids = [c for c in list(el) if isinstance(c.tag, str)]
+    text = "".join(el.itertext()) if not kids else ""
+
+    def join_kids():
+        return "".join(mml_to_latex(c) for c in kids)
+
+    if tag == "semantics":
+        tex_ann = ""
+        other = []
+        for c in kids:
+            if _local_tag(c) == "annotation" and "tex" in (c.get("encoding") or "").lower():
+                tex_ann = clean_tex("".join(c.itertext()))
+            elif _local_tag(c) not in ("annotation", "annotation-xml"):
+                other.append(c)
+        if tex_ann:
+            return tex_ann
+        return "".join(mml_to_latex(c) for c in other)
+    if tag in ("math", "mrow", "mstyle", "annotation-xml"):
+        return join_kids()
+    if tag == "annotation" and (el.get("encoding") or "").lower().find("tex") >= 0:
+        return clean_tex("".join(el.itertext()))
+    if tag in ("mi", "mn"):
+        t = "".join(el.itertext()).strip() or (el.text or "").strip()
+        if tag == "mi" and len(t) > 1 and t.isalpha():
+            return r"\mathrm{" + t + "}"
+        return t
+    if tag == "mo":
+        t = ("".join(el.itertext()) or "").strip()
+        return {
+            "−": "-",
+            "–": "-",
+            "×": r"\times",
+            "·": r"\cdot",
+            "∑": r"\sum",
+            "∏": r"\prod",
+            "∫": r"\int",
+            "≤": r"\leq",
+            "≥": r"\geq",
+            "≠": r"\neq",
+            "≈": r"\approx",
+            "∞": r"\infty",
+            "→": r"\to",
+            "∈": r"\in",
+            "±": r"\pm",
+            "⟨": r"\langle",
+            "⟩": r"\rangle",
+            "⊤": r"^\top",
+        }.get(t, t)
+    if tag == "msup" and len(kids) >= 2:
+        return "{" + mml_to_latex(kids[0]) + "}^{" + mml_to_latex(kids[1]) + "}"
+    if tag == "msub" and len(kids) >= 2:
+        return "{" + mml_to_latex(kids[0]) + "}_{" + mml_to_latex(kids[1]) + "}"
+    if tag == "msubsup" and len(kids) >= 3:
+        return "{" + mml_to_latex(kids[0]) + "}_{" + mml_to_latex(kids[1]) + "}^{" + mml_to_latex(kids[2]) + "}"
+    if tag == "mfrac" and len(kids) >= 2:
+        return r"\frac{" + mml_to_latex(kids[0]) + "}{" + mml_to_latex(kids[1]) + "}"
+    if tag == "msqrt":
+        return r"\sqrt{" + join_kids() + "}"
+    if tag == "mroot" and len(kids) >= 2:
+        return r"\sqrt[" + mml_to_latex(kids[1]) + "]{" + mml_to_latex(kids[0]) + "}"
+    if tag == "munderover" and len(kids) >= 3:
+        return "{" + mml_to_latex(kids[0]) + "}_{" + mml_to_latex(kids[1]) + "}^{" + mml_to_latex(kids[2]) + "}"
+    if tag == "munder" and len(kids) >= 2:
+        return "{" + mml_to_latex(kids[0]) + "}_{" + mml_to_latex(kids[1]) + "}"
+    if tag == "mover" and len(kids) >= 2:
+        return r"\overline{" + mml_to_latex(kids[0]) + "}"
+    if tag == "mfenced":
+        op = el.get("open") or "("
+        cl = el.get("close") or ")"
+        return op + join_kids() + cl
+    if tag in ("mtable", "mtr", "mtd"):
+        return join_kids()
+    return join_kids() or (text.strip())
+
+
+def latex_of_formula(el, display=False):
+    """Prefer JATS <tex-math>; fall back to MathML alttext. Return $...$ / $$...$$ or ''."""
+    tex = ""
+    for child in el.iter():
+        if _local_tag(child) == "tex-math":
+            tex = clean_tex("".join(child.itertext()))
+            if tex:
+                break
+    if not tex:
+        for child in el.iter():
+            if _local_tag(child) == "math":
+                tex = clean_tex(child.get("alttext") or "")
+                if tex:
+                    break
+                tex = mml_to_latex(child)
+                if tex:
+                    break
+    if not tex:
+        return ""
+    label = ""
+    lab = el.find("label") if hasattr(el, "find") else None
+    if lab is not None:
+        label = norm("".join(lab.itertext()))
+    if display:
+        tag = ""
+        m = re.search(r"\(?([0-9]+[A-Za-z]?)\)?", label)
+        if m:
+            tag = r"\tag{" + m.group(1) + "}"
+        return f"$${tex}{tag}$$"
+    return f"${tex}$"
 
 
 def fetch(url, binary=False, timeout=60, retries=3):
@@ -67,14 +268,41 @@ def norm(s):
 
 
 def text_of(el, skip=SKIP_TAGS):
-    """Text of element, preserving bibliographic xrefs as immutable cite-ref markers."""
+    """Text of element, preserving bibliographic xrefs and LaTeX formulas."""
     parts = []
 
     def walk(e):
+        tag0 = _local_tag(e)
+        if tag0 in ("inline-formula", "disp-formula"):
+            latex = latex_of_formula(e, display=(tag0 == "disp-formula"))
+            if latex:
+                parts.append(latex)
+            elif e.text:
+                parts.append(e.text)
+            if e.tail:
+                parts.append(e.tail)
+            return
+        if tag0 == "tex-math":
+            latex = latex_of_formula(e, display=False)
+            if latex:
+                parts.append(latex)
+            if e.tail:
+                parts.append(e.tail)
+            return
+        if tag0 in MATH_TAGS:
+            alt = clean_tex(e.get("alttext") or "")
+            tex = alt or mml_to_latex(e)
+            if tex:
+                parts.append(f"${tex}$")
+            elif e.text:
+                parts.append(e.text)
+            if e.tail:
+                parts.append(e.tail)
+            return
         if e.text:
             parts.append(e.text)
         for c in e:
-            tag = c.tag.split("}")[-1]
+            tag = _local_tag(c)
             if tag == "xref" and (c.get("ref-type") or "").lower() == "bibr":
                 label = norm("".join(c.itertext()))
                 rid = (c.get("rid") or "").strip().split()
@@ -84,13 +312,18 @@ def text_of(el, skip=SKIP_TAGS):
                         f'<cite-ref href="{html.escape(href, quote=True)}">'
                         f"{html.escape(label)}</cite-ref>"
                     )
-            elif tag not in skip:
+                if c.tail:
+                    parts.append(c.tail)
+                continue
+            if tag not in skip:
                 walk(c)
-            if c.tail:
+                if tag not in FORMULA_TAGS and tag not in MATH_TAGS and c.tail:
+                    parts.append(c.tail)
+            elif c.tail:
                 parts.append(c.tail)
 
     walk(el)
-    return norm("".join(parts))
+    return unwrap_publisher_tex(norm("".join(parts)))
 
 
 def classify(title, inherited, top=True):
@@ -164,10 +397,10 @@ class Parser:
     def table_text(self, tw):
         rows = []
         for tr in tw.iter():
-            if tr.tag.split("}")[-1] == "tr":
-                rows.append("\t".join(norm("".join(c.itertext())) for c in tr if c.tag.split("}")[-1] in ("td", "th")))
-        label = norm("".join(tw.find("label").itertext())) if tw.find("label") is not None else ""
-        cap = norm("".join(tw.find("caption").itertext())) if tw.find("caption") is not None else ""
+            if _local_tag(tr) == "tr":
+                rows.append("\t".join(text_of(c) for c in tr if _local_tag(c) in ("td", "th")))
+        label = text_of(tw.find("label")) if tw.find("label") is not None else ""
+        cap = text_of(tw.find("caption")) if tw.find("caption") is not None else ""
         head = " ".join(x for x in (label, cap) if x)
         return (head + "\n" if head else "") + "\n".join(rows)
 
@@ -194,7 +427,10 @@ class Parser:
                         self.add(cls, "p", "• " + text_of(li))
             elif tag == "table-wrap":
                 self.add(cls, "pre", self.table_text(child))
-            elif tag == "disp-formula" or tag == "disp-quote" or tag == "statement":
+            elif tag == "disp-formula":
+                latex = latex_of_formula(child, display=True) or text_of(child)
+                self.add(cls, "p", latex)
+            elif tag == "disp-quote" or tag == "statement":
                 self.add(cls, "p", text_of(child))
             elif tag == "boxed-text":
                 self.walk_sec(child, cls, top=False)
@@ -237,6 +473,61 @@ class Parser:
             if not href:
                 continue
             self.figures.append({"id": fig.get("id") or f"fig-{len(self.figures)+1}", "label": label or f"Figure {len(self.figures)+1}", "href": href, "caption": caption})
+
+
+def fetch_jats_xml(pmcid):
+    """Europe PMC fullTextXML, then NCBI efetch. Return XML string or None."""
+    xml = None
+    try:
+        xml = fetch(f"{REST}/{pmcid}/fullTextXML")
+        if not xml.strip().startswith("<"):
+            xml = None
+    except Exception as e:  # noqa: BLE001
+        print(f"  WARN Europe PMC 全文 XML 不可用: {e}")
+        xml = None
+    if xml is None:
+        numeric = re.sub(r"^PMC", "", pmcid, flags=re.I)
+        try:
+            xml = fetch(
+                f"https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id={numeric}&rettype=full&retmode=xml"
+            )
+            if not xml.strip().startswith("<"):
+                xml = None
+            else:
+                print("  改用 NCBI efetch 全文 XML")
+        except Exception as e:  # noqa: BLE001
+            print(f"  WARN NCBI 全文 XML 不可用: {e}")
+            xml = None
+    return xml
+
+
+def parse_jats_xml(xml):
+    """Return (Parser, article element) from JATS XML, or (None, None)."""
+    root = ET.fromstring(xml)
+    for el in root.iter():
+        if isinstance(el.tag, str) and "}" in el.tag and not el.tag.startswith("{http://www.w3.org/1998/Math"):
+            el.tag = el.tag.split("}")[-1]
+    art = root if root.tag == "article" else root.find(".//article")
+    if art is None:
+        return None, None
+    p = Parser()
+    front, body, back = art.find("front"), art.find("body"), art.find("back")
+    if front is not None:
+        p.parse_abstract(front)
+    if body is not None:
+        top_secs = body.findall("sec")
+        if top_secs:
+            for s in top_secs:
+                p.walk_sec(s, "body")
+        else:
+            p.walk_sec(body, "body")
+    if back is not None:
+        for s in back.findall("sec"):
+            t = s.find("title")
+            if classify(text_of(t) if t is not None else "", None) in ("methods", "discussion"):
+                p.walk_sec(s, "body")
+    p.parse_figures(art)
+    return p, art
 
 
 def pmc_cdn_map(pmcid):
@@ -318,42 +609,15 @@ def main():
         "lang": meta["lang"], "fulltext": False, "source_type": "journal", "other_reason": "", "blocks": [], "figures": [],
     }
 
-    xml = None
-    if pmcid:
-        try:
-            xml = fetch(f"{REST}/{pmcid}/fullTextXML")
-            if not xml.strip().startswith("<"):
-                xml = None
-        except Exception as e:  # noqa: BLE001
-            print(f"  WARN 全文 XML 不可用: {e}")
-
     p = Parser()
+    xml = fetch_jats_xml(pmcid) if pmcid else None
     if xml:
-        root = ET.fromstring(xml)
-        # strip namespaces on tags for simpler queries (keep attribute names intact)
-        for el in root.iter():
-            if isinstance(el.tag, str) and "}" in el.tag and not el.tag.startswith("{http://www.w3.org/1998/Math"):
-                el.tag = el.tag.split("}")[-1]
-        art = root if root.tag == "article" else root.find(".//article")
-        if art is not None and art.get(XMLLANG):
-            paper["lang"] = art.get(XMLLANG)[:2].lower()
-        front, body, back = art.find("front"), art.find("body"), art.find("back")
-        if front is not None:
-            p.parse_abstract(front)
-        if body is not None:
-            top_secs = body.findall("sec")
-            if top_secs:
-                for s in top_secs:
-                    p.walk_sec(s, "body")
-            else:
-                p.walk_sec(body, "body")
-        if back is not None:
-            for s in back.findall("sec"):
-                t = s.find("title")
-                if classify(text_of(t) if t is not None else "", None) in ("methods", "discussion"):
-                    p.walk_sec(s, "body")
-        p.parse_figures(art)
-        paper["fulltext"] = any(b["section"] != "abstract" for b in p.blocks)
+        parsed, art = parse_jats_xml(xml)
+        if parsed is not None:
+            p = parsed
+            if art is not None and art.get(XMLLANG):
+                paper["lang"] = art.get(XMLLANG)[:2].lower()
+            paper["fulltext"] = any(b["section"] != "abstract" for b in p.blocks)
     if not p.blocks and meta["abstract"]:
         p.add("abstract", "h", "Abstract")
         p.add("abstract", "p", meta["abstract"])

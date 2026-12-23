@@ -71,7 +71,12 @@ body.no-trans #pane-trans,body.no-trans #div-2{display:none}
 .caption{padding:12px 16px 30px;font-size:14.5px;line-height:1.65;color:#333;overflow-wrap:anywhere}
 .caption .lab{font-weight:700;margin-right:6px}
 .caption p{margin:0 0 8px}
+.katex-display{margin:.55em 0;overflow-x:auto;overflow-y:hidden;padding:.15em 0}
+.blk .katex{font-size:1.05em}
 </style>
+<link rel="stylesheet" href="{{KATEX_HREF_CSS}}">
+<script defer src="{{KATEX_HREF_JS}}"></script>
+<script defer src="{{KATEX_HREF_AUTO}}"></script>
 </head>
 <body class="{{BODY_CLASS}}">
 <header class="bar">
@@ -176,6 +181,19 @@ body.no-trans #pane-trans,body.no-trans #div-2{display:none}
   var fs = document.getElementById('figscroll'), cap = document.getElementById('caption'), btns = document.getElementById('figbtns');
   var fold = document.getElementById('figfold'), list = document.getElementById('figbtnlist');
   var cur = -1, zoom = 1, panX = 0, panY = 0, img = null, drag = null;
+  function typeset(el){
+    if(!window.renderMathInElement || !el) return;
+    renderMathInElement(el, {
+      delimiters: [
+        {left: '$$', right: '$$', display: true},
+        {left: '\\[', right: '\\]', display: true},
+        {left: '$', right: '$', display: false},
+        {left: '\\(', right: '\\)', display: false}
+      ],
+      throwOnError: false,
+      ignoredTags: ['script','noscript','style','textarea']
+    });
+  }
   function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
   function applyTx(){
     if(!img) return;
@@ -195,6 +213,7 @@ body.no-trans #pane-trans,body.no-trans #div-2{display:none}
     cap.innerHTML = '<p><span class="lab">'+esc(f.label||'')+'</span>'+esc(f.caption||'').replace(/\n+/g,'</p><p>')+'</p>';
     cap.scrollTop = 0;
     list.querySelectorAll('button').forEach(function(b,j){ b.classList.toggle('on', j===i); });
+    typeset(cap);
   }
   list.querySelectorAll('button').forEach(function(b,j){ b.addEventListener('click', function(){ show(j); }); });
   fold.addEventListener('click', function(){
@@ -232,6 +251,9 @@ body.no-trans #pane-trans,body.no-trans #div-2{display:none}
   fs.addEventListener('pointerup', endDrag);
   fs.addEventListener('pointercancel', endDrag);
   if(FIGURES.length) show(0);
+  document.addEventListener('DOMContentLoaded', function(){
+    typeset(orig); typeset(trans); typeset(cap);
+  });
 })();
 </script>
 </body>

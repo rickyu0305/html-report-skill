@@ -5,8 +5,12 @@ Usage:
     python validate_report.py <report_dir>
 
 Exit code 0 = OK (warnings allowed), 1 = errors found.
+
+If data/report.json is absent, only bilingual reading pages are checked
+(translation-only folders such as reports/translated_refs/).
 """
 import json
+import report_reader as reader
 import re
 import sys
 from pathlib import Path
@@ -95,6 +99,12 @@ def check_abbreviations(report):
 
 def check_paper(p, f, root):
     pid = f.stem
+    try:
+        reader.metric(p)
+        reader.data_html(p.get("imaging_data"))
+        reader.study_label(p)
+    except (ValueError, TypeError, AttributeError) as exc:
+        err(f"{pid} 元数据错误，{exc}")
     if p.get("id") != pid:
         err(f"{f.name}: id 应为 {pid!r}，实际 {p.get('id')!r}")
     for k in ("title", "authors", "journal", "year", "source_url"):
@@ -198,6 +208,37 @@ def check_citation_html(paper, path, html):
             err(f"{pid}: 角标链接必须在新标签打开原文，避免打到本页空锚点")
 
 
+def check_katex(root, papers):
+    """Portable math: local KaTeX vendor, pages load it, JSON has no publisher TeX shells."""
+    katex_js = root / "vendor" / "katex" / "katex.min.js"
+    katex_css = root / "vendor" / "katex" / "katex.min.css"
+    auto_js = root / "vendor" / "katex" / "contrib" / "auto-render.min.js"
+    fonts = root / "vendor" / "katex" / "fonts"
+    if not katex_js.exists() or not katex_css.exists() or not auto_js.exists():
+        err("缺少本地 KaTeX（vendor/katex/katex.min.js、katex.min.css、contrib/auto-render.min.js）；请重新运行 build_report.py")
+    if not fonts.is_dir() or not any(fonts.glob("KaTeX_*.woff2")):
+        err("缺少本地 KaTeX 字体 vendor/katex/fonts/KaTeX_*.woff2；公式会退回系统字体且 \\mathbb 等会缺字")
+    pages = list((root / "refs").glob("*.html"))
+    idx = root / "index.html"
+    if idx.exists():
+        pages.append(idx)
+    for path in pages:
+        html = path.read_text(encoding="utf-8")
+        if "katex.min.js" not in html or "renderMathInElement" not in html:
+            err(f"{path.name}: 页面必须加载本地 KaTeX 并调用 renderMathInElement")
+        if "cdn.jsdelivr" in html or "cdnjs.cloudflare" in html or "katex.org/" in html:
+            err(f"{path.name}: 不得使用外网 CDN 加载 KaTeX；报告文件夹须可离线拷贝")
+    for p in papers:
+        pid = p.get("id", "")
+        for block in p.get("blocks") or []:
+            blob = (block.get("original") or "") + (block.get("translation") or "")
+            if r"\documentclass" in blob:
+                err(f"{pid}: {block.get('id')} 公式仍含 \\documentclass 外壳，KaTeX 无法渲染；须剥到 $...$ / $$...$$")
+        for fg in p.get("figures") or []:
+            if r"\documentclass" in (fg.get("caption") or ""):
+                err(f"{pid}: 图 {fg.get('id')} 图注仍含 \\documentclass 外壳")
+
+
 def check_html(root, papers, report):
     idx = root / "index.html"
     if not idx.exists():
@@ -222,6 +263,35 @@ def check_html(root, papers, report):
     arts = re.findall(r'<article class="conclusion-item" id="([^"]*)">(.*?)</article>', html, re.S)
     if len(arts) != len(items):
         err(f"index.html 结论卡片数 {len(arts)} ≠ report.json conclusion.items 数 {len(items)}")
+    if 'name="reader-id"' in html or 'id="report-notes-v1"' in html:
+        try:
+            uid,_ = reader.read_notes(html)
+            reader.arrange(report,papers)
+            by_id={p["id"]:p for p in papers}
+            for p in papers:
+                ref=root/"refs"/(p["id"]+".html")
+                if ref.is_file():
+                    page=ref.read_text(encoding="utf8")
+                    if reader.ID.findall(page)!=[uid] or f'data-note-target="{p["id"]}"' not in page:
+                        err(f"{p['id']} 阅读页与主报告笔记标识不一致")
+                    if reader.metric(p) not in page:
+                        err(f"{p['id']} 没有正确显示期刊指标")
+            for (_,article),item in zip(arts,items):
+                loc=re.findall(r'<a class="btn loc" href="([^"]*)"',article)
+                expected=[f"refs/{s['ref_id']}.html#{s['anchor']}" for s in item['sources']]
+                if loc!=expected:err("结论文献的顺序或锚点与数据不符")
+                for row,src in zip(article.split('<div class="conclusion-source">')[1:],item['sources']):
+                    if reader.metric(by_id[src['ref_id']]) not in row:err("结论来源缺少期刊指标")
+            if report.get('mode')=='review':
+                rows=re.findall(r'<tr>(<td class="num">.*?)</tr>',html,re.S)
+                entries=[i for g in report['catalog'] for i in g['items']]
+                if len(rows)!=len(entries):err("目录条目数量不一致")
+                for row,it in zip(rows,entries):
+                    p=by_id[it['ref_id']]
+                    if f'href="refs/{p["id"]}.html"' not in row or reader.metric(p) not in row or reader.data_html(p.get('imaging_data')) not in row:
+                        err(f"{p['id']} 目录顺序、指标或数据入口不一致")
+        except (ValueError,KeyError,TypeError,AttributeError) as exc:
+            err(f"笔记、指标或文献元数据错误，{exc}")
     for cid, body in arts:
         expected_sources = len(items[int(cid[1:]) - 1].get("sources") or []) if re.fullmatch(r"C\d+", cid) else 0
         if body.count('<div class="conclusion-reasoning">') != 1:
@@ -241,6 +311,10 @@ def check_html(root, papers, report):
                 err(f"{cid}: 本地文献不存在 {path}")
             elif anchor and f'id="{anchor}"' not in target.read_text(encoding="utf-8"):
                 err(f"{cid}: 锚点 #{anchor} 在 {path} 中不存在")
+    check_ref_pages(root, papers)
+
+
+def check_ref_pages(root, papers):
     for p in papers:
         rp = root / "refs" / f"{p['id']}.html"
         if not rp.exists():
@@ -258,6 +332,7 @@ def check_html(root, papers, report):
         if 'class="no-trans"' in h and (p.get("lang") or "").lower() != "zh":
             err(f"refs/{p['id']}.html 非中文文献却隐藏了翻译栏")
         check_citation_html(p, rp, h)
+    check_katex(root, papers)
 
 
 def main():
@@ -266,7 +341,23 @@ def main():
         sys.exit(2)
     root = Path(sys.argv[1]).resolve()
     data = root / "data"
-    report = load(data / "report.json")
+    report_path = data / "report.json"
+    if not report_path.exists():
+        paper_files = sorted((data / "papers").glob("*.json")) if (data / "papers").exists() else []
+        if not paper_files:
+            err("data/papers/ 下没有文献 JSON")
+            return finish()
+        papers = []
+        for f in paper_files:
+            p = load(f)
+            if p is None:
+                continue
+            p.setdefault("id", f.stem)
+            papers.append(p)
+            check_paper(p, f, root)
+        check_ref_pages(root, papers)
+        return finish()
+    report = load(report_path)
     if report is None:
         return finish()
     for k in ("question", "purpose", "requirements"):

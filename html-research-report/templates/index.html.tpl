@@ -59,8 +59,12 @@ table.catalog td.ti{overflow-wrap:anywhere}
 .btn.loc{border-color:#c8e6c9;background:#f1f8f1;color:#1b5e20}
 ul.notes{padding-left:20px;margin:0;color:#444;font-size:15px}
 footer{color:var(--muted);font-size:13px;text-align:center;margin-top:30px}
+.katex-display{margin:.55em 0;overflow-x:auto;overflow-y:hidden;padding:.15em 0}
 @media (max-width:720px){.conclusion-source{grid-template-columns:1fr}.brief{grid-template-columns:1fr}}
 </style>
+<link rel="stylesheet" href="{{KATEX_HREF_CSS}}">
+<script defer src="{{KATEX_HREF_JS}}"></script>
+<script defer src="{{KATEX_HREF_AUTO}}"></script>
 </head>
 <body>
 <div class="wrap">
@@ -92,7 +96,22 @@ footer{color:var(--muted);font-size:13px;text-align:center;margin-top:30px}
 
   {{NOTES_HTML}}
 
-  <footer>本报告为静态 HTML，可整体拷贝；所有本地链接为相对路径。</footer>
+  <footer>本报告为静态 HTML，可整体拷贝；所有本地链接为相对路径。公式由本地 KaTeX 渲染，不依赖外网。</footer>
 </div>
+<script>
+document.addEventListener('DOMContentLoaded', function(){
+  if(!window.renderMathInElement) return;
+  renderMathInElement(document.body, {
+    delimiters: [
+      {left: '$$', right: '$$', display: true},
+      {left: '\\[', right: '\\]', display: true},
+      {left: '$', right: '$', display: false},
+      {left: '\\(', right: '\\)', display: false}
+    ],
+    throwOnError: false,
+    ignoredTags: ['script','noscript','style','textarea']
+  });
+});
+</script>
 </body>
 </html>

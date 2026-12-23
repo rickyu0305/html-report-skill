@@ -79,7 +79,10 @@ python $SKILL/scripts/validate_report.py $R
     {"id": "p-2", "section": "abstract", "type": "p",
      "original": "Background: Intermittent fasting (IF) is a popular dietary strategy ...",
      "translation": "背景：间歇性禁食（IF）是一种流行的饮食策略……"},
-    {"id": "p-3", "section": "body", "type": "h", "original": "1. Introduction", "translation": "1. 引言"}
+    {"id": "p-3", "section": "body", "type": "h", "original": "1. Introduction", "translation": "1. 引言"},
+    {"id": "p-4", "section": "body", "type": "p",
+     "original": "The dynamics were $$\\dot{y}_t = W x_t - M y_t.\\tag{2}$$ with $x_t \\in \\mathbb{R}^n$.",
+     "translation": "动力学为 $$\\dot{y}_t = W x_t - M y_t.\\tag{2}$$，其中 $x_t \\in \\mathbb{R}^n$。"}
   ],
   "figures": [
     {"id": "fig-1", "label": "Figure 1", "image": "images/ref-01-fig-1.jpg",

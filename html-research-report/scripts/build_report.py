@@ -4,13 +4,20 @@
 Usage:
     python build_report.py <report_dir>
 
-Reads  data/report.json and data/papers/*.json
-Writes index.html, refs/<ref-id>.html  (all self-contained, relative links only)
+Reads  data/papers/*.json
+If data/report.json exists, also writes index.html.
+Writes refs/<paper-id>.html  (all self-contained, relative links only)
+
+Translation-only folders omit report.json. Paper id/filename is the article title
+(with Windows-illegal characters stripped), not ref-XX.
 """
 import html
+import report_reader as reader
+BUILTIN_READER = True
 import copy
 import json
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -19,6 +26,9 @@ if hasattr(sys.stdout, "reconfigure"):
 
 HERE = Path(__file__).resolve().parent
 TPL_DIR = HERE.parent / "templates"
+KATEX_SRC = HERE.parent / "vendor" / "katex"
+
+from fetch_europepmc import unwrap_publisher_tex, wrap_display_envs
 
 SECTION_LABEL = {"abstract": "摘要", "body": "正文", "methods": "方法", "discussion": "讨论"}
 LANG_NAME = {"en": "English", "zh": "中文", "ja": "日本語", "de": "Deutsch", "fr": "Français", "es": "Español", "ko": "한국어"}
@@ -36,6 +46,51 @@ def load_json(p):
 
 def load_tpl(name):
     return (TPL_DIR / name).read_text(encoding="utf-8")
+
+
+def katex_hrefs(from_ref_page=False):
+    prefix = "../" if from_ref_page else ""
+    return {
+        "KATEX_HREF_CSS": prefix + "vendor/katex/katex.min.css",
+        "KATEX_HREF_JS": prefix + "vendor/katex/katex.min.js",
+        "KATEX_HREF_AUTO": prefix + "vendor/katex/contrib/auto-render.min.js",
+    }
+
+
+def copy_katex(out_dir):
+    if not KATEX_SRC.is_dir():
+        sys.exit(f"缺少 KaTeX 资源: {KATEX_SRC}")
+    dest = out_dir / "vendor" / "katex"
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.copytree(KATEX_SRC, dest)
+
+
+def as_display_math(text):
+    """Turn markdown-table equation dumps into $$...$$ so KaTeX can render them."""
+    if not text:
+        return text
+    if r"\documentclass" in text or r"\begin{" in text:
+        text = wrap_display_envs(unwrap_publisher_tex(text))
+    if "$" not in text:
+        return text
+    stripped = text.strip()
+    if stripped.startswith("$$"):
+        return text
+    looks_table = stripped.startswith("|") or "| --- |" in text or "|---|" in text.replace(" ", "")
+    if not looks_table:
+        return text
+    chunks = re.findall(r"\$([^$]+)\$", text)
+    if not chunks:
+        return text
+    body = " ".join(c.strip() for c in chunks)
+    compact = re.sub(r"[\s|$]|---+", "", text)
+    latex_compact = re.sub(r"\s+", "", body)
+    if len(latex_compact) < 0.45 * max(len(compact), 1):
+        return text
+    tagm = re.search(r"\((\d+[A-Za-z]?)\)", text)
+    tag = r"\tag{" + tagm.group(1) + "}" if tagm else ""
+    return f"$${body}{tag}$$"
 
 
 def render(tpl, mapping):
@@ -119,15 +174,18 @@ def blocks_html(blocks, key, id_prefix, paper=None):
             cur_sec = sec
         n = re.sub(r"^\D+", "", b.get("id", f"p-{i}")) or str(i)
         typ = b.get("type", "p")
+        raw = as_display_math(b.get(key, ""))
+        if raw != (b.get(key) or "") and typ == "pre":
+            typ = "p"
         cls = "blk " + ("h" if typ == "h" else "pre" if typ == "pre" else "p")
-        txt = block_text(b.get(key, ""), paper)
+        txt = block_text(raw, paper)
         if typ != "pre":
             txt = txt.replace("\n", "<br>")
         out.append(f'<div class="{cls}" id="{id_prefix}-{n}" data-n="{n}"><span class="n">{n}</span>{txt}</div>')
     return "\n".join(out)
 
 
-def build_ref(paper, ref_num, out_dir):
+def build_ref(paper, ref_num, out_dir, notebook=None):
     tpl = load_tpl("ref.html.tpl")
     lang = (paper.get("lang") or "en").lower()
     has_trans = lang != "zh"
@@ -161,8 +219,20 @@ def build_ref(paper, ref_num, out_dir):
         "CAPTION_INITIAL": "" if figs else '<p style="color:#6a737d">无图注</p>',
         "FIGURES_JSON": fig_json,
     }
+    if BUILTIN_READER:
+        tpl=tpl.replace('{{AUTHORS}} · <i>{{JOURNAL}}</i> · {{YEAR}} {{VOLPAGES}}{{FLAGS}}',
+                        '<i>{{JOURNAL}}</i> · {{YEAR}} {{METRIC}} {{VOLPAGES}}{{FLAGS}} · {{AUTHORS}}')
+        mapping['METRIC']=reader.metric(paper)
+        if paper.get('coverage'):
+            mapping['FLAGS']='<span class="flag" title="'+esc(paper.get('translation_note',''))+'">'+esc(paper['coverage'])+'</span>'
+        if not notebook:
+            tpl=tpl.replace('<a class="back" href="../index.html">← 返回主报告</a>', '')
+    mapping.update(katex_hrefs(from_ref_page=True))
     (out_dir / "refs").mkdir(parents=True, exist_ok=True)
-    (out_dir / "refs" / f"{paper['id']}.html").write_text(render(tpl, mapping), encoding="utf-8")
+    text = render(tpl, mapping)
+    if notebook:
+        text = notebook.page(text,paper["id"])
+    (out_dir / "refs" / f"{paper['id']}.html").write_text(text, encoding="utf-8")
 
 
 # ----------------------------------------------------------------------------
@@ -250,7 +320,7 @@ def expand_report_abbreviations(report):
     return report
 
 
-def build_index(report, papers, ref_num, out_dir):
+def build_index(report, papers, ref_num, out_dir, notebook=None):
     report = expand_report_abbreviations(report)
     tpl = load_tpl("index.html.tpl")
     mode = report.get("mode", "question")
@@ -292,10 +362,11 @@ def build_index(report, papers, ref_num, out_dir):
                     "<tr>"
                     f'<td class="num">[{ref_num[p["id"]]}]</td>'
                     f'<td class="au">{esc(p.get("authors", ""))}</td>'
-                    f'<td class="jn">{bibliographic}{badges(p)}</td>'
+                    f'<td class="jn">{bibliographic}{reader.metric(p)+reader.coverage(p) if notebook else badges(p)}</td>'
                     f'<td class="ti"><b>{esc(p.get("title", ""))}</b>'
                     f'{identifiers_html}'
-                    f'<br><span class="note">{inline(it.get("note", ""), ref_num)}</span></td>'
+                    f'<br><span class="note">{reader.study_label(p) if notebook else ""}{inline(it.get("note", ""), ref_num)}</span>'
+                    f'{reader.data_html(p.get("imaging_data")) if notebook else ""}</td>' 
                     f'<td class="links"><a class="btn ext" href="{esc(p.get("source_url", "#"))}" target="_blank" rel="noopener">原始来源 ↗</a>'
                     f'<a class="btn loc" style="margin-top:6px" href="refs/{p["id"]}.html">本地文献 →</a></td>'
                     "</tr>"
@@ -330,7 +401,8 @@ def build_index(report, papers, ref_num, out_dir):
             source_rows.append(
                 '<div class="conclusion-source">'
                 f'<div class="source-title">《{esc(p.get("title", ""))}》 · '
-                f'<i>{esc(p.get("journal", ""))}</i></div>'
+                f'<i>{esc(p.get("journal", ""))}</i>{reader.metric(p) if notebook else ""}'
+                f'{reader.study_label(p)+reader.data_html(p.get("imaging_data"),True) if notebook else ""}</div>' 
                 '<div class="source-links">'
                 f'<a class="btn ext" href="{esc(external)}" target="_blank" rel="noopener">原始来源 ↗</a>'
                 f'<a class="btn loc" href="{esc(local)}">本地文献 →</a>'
@@ -369,7 +441,12 @@ def build_index(report, papers, ref_num, out_dir):
         "NOTES_HTML": notes_html,
         "NOTES_TOC": notes_toc,
     }
-    (out_dir / "index.html").write_text(render(tpl, mapping), encoding="utf-8")
+    mapping.update(katex_hrefs(from_ref_page=False))
+    text=render(tpl,mapping)
+    if notebook:
+        notebook.write(text)
+    else:
+        (out_dir / "index.html").write_text(text, encoding="utf-8")
 
 
 def main():
@@ -377,8 +454,8 @@ def main():
         print(__doc__)
         sys.exit(2)
     out_dir = Path(sys.argv[1]).resolve()
+    copy_katex(out_dir)
     data = out_dir / "data"
-    report = load_json(data / "report.json")
     paper_files = sorted((data / "papers").glob("*.json"))
     papers = [load_json(f) for f in paper_files]
     for f, p in zip(paper_files, papers):
@@ -386,10 +463,25 @@ def main():
             print(f"WARN: {f.name} has id {p.get('id')!r}; using filename as id")
             p["id"] = f.stem
     ref_num = {p["id"]: i for i, p in enumerate(papers, 1)}
+    report_path = data / "report.json"
+    report = load_json(report_path) if report_path.exists() else None
+    notebook = None
+    if BUILTIN_READER and report is not None:
+        try:
+            reader.arrange(report,papers)
+            for p in papers:
+                reader.metric(p)
+                reader.study_label(p)
+            notebook=reader.Reader(out_dir,papers)
+        except (ValueError,KeyError,TypeError) as exc:
+            raise SystemExit(f'停止构建，保留原报告。{exc}') from exc
     for p in papers:
-        build_ref(p, ref_num, out_dir)
-    build_index(report, papers, ref_num, out_dir)
-    print(f"OK: built index.html and {len(papers)} ref page(s) in {out_dir}")
+        build_ref(p, ref_num, out_dir, notebook)
+    if report is not None:
+        build_index(report, papers, ref_num, out_dir, notebook)
+        print(f"OK: built index.html and {len(papers)} ref page(s) in {out_dir}")
+    else:
+        print(f"OK: built {len(papers)} translation page(s) in {out_dir} (no report.json)")
 
 
 if __name__ == "__main__":
